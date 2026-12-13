@@ -94,6 +94,17 @@ h1 .flower{color:var(--rose);font-weight:500}
 /* Bottom actions */
 .fab{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(18px + env(safe-area-inset-bottom,0px));background:var(--rose);color:var(--white);border:none;border-radius:999px;padding:16px 28px;font-weight:800;font-size:1.05rem;box-shadow:0 8px 24px rgba(224,120,154,.35);z-index:5}
 .fab:active{background:var(--rose-dark)}
+.micfab{position:fixed;bottom:calc(18px + env(safe-area-inset-bottom,0px));left:calc(50% + 112px);width:56px;height:56px;border-radius:50%;border:none;background:var(--white);color:var(--rose);font-size:1.5rem;box-shadow:0 8px 24px rgba(224,120,154,.35);z-index:5}
+@media (max-width:380px){.fab{left:42%}.micfab{left:calc(42% + 104px)}}
+.talk{display:none;align-items:center;gap:12px;background:var(--blush);border:1.5px dashed var(--petal);border-radius:18px;padding:12px 14px;margin-bottom:6px}
+.talk.on{display:flex}
+.talk .pulse{width:14px;height:14px;border-radius:50%;background:var(--rose);flex:none;animation:pulse 1s infinite}
+.talk.done .pulse{animation:none;background:var(--soft)}
+@keyframes pulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.5);opacity:.5}}
+.talk .heard{flex:1;font-style:italic;color:var(--soft);font-size:.92rem;min-width:0}
+.talk button{border:none;background:var(--rose);color:var(--white);border-radius:999px;padding:8px 14px;font-weight:800;flex:none}
+.micline{display:flex;gap:8px;margin-bottom:4px}
+.micline button{flex:1;border:1.5px solid var(--petal);background:var(--blush);border-radius:999px;padding:11px;font-weight:800;color:var(--rose-dark)}
 .linkbtn{background:none;border:none;color:var(--rose-dark);font-weight:700;text-decoration:underline;padding:8px 0}
 .foot{text-align:center;margin-top:28px}
 
@@ -168,11 +179,14 @@ textarea.field{min-height:70px;resize:vertical}
 </div>
 
 <button class="fab" id="addBtn">+ Add expense</button>
+<button class="micfab" id="micBtn" aria-label="Add an expense by talking">🎤</button>
 
 <!-- Expense sheet -->
 <div class="sheet-bg" id="expBg">
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="expTitle">
     <h3 id="expTitle">Add expense</h3>
+    <div class="micline" id="micLine"><button type="button" id="micInSheet">🎤 Say it instead</button></div>
+    <div class="talk" id="talk"><span class="pulse"></span><span class="heard" id="heard">Listening… try "Museum trip 45 dollars at the Liberty Science Center for Piper, paid with Chase"</span><button type="button" id="talkStop">Done</button></div>
     <label>Category</label>
     <div class="catpick" id="fCat"></div>
     <label for="fItem">Item</label>
@@ -183,8 +197,10 @@ textarea.field{min-height:70px;resize:vertical}
     </div>
     <label for="fVendor">Vendor</label>
     <input class="field" id="fVendor" placeholder="Co-op, Amazon, teacher's name…">
-    <label for="fKid">For</label>
-    <select class="field" id="fKid"></select>
+    <div class="row2">
+      <div><label for="fKid">For</label><select class="field" id="fKid"></select></div>
+      <div><label for="fCard">Paid with</label><select class="field" id="fCard"></select></div>
+    </div>
     <label for="fNotes">Notes</label>
     <textarea class="field" id="fNotes"></textarea>
     <div class="btns">
@@ -210,6 +226,11 @@ textarea.field{min-height:70px;resize:vertical}
     <div id="sKids"></div>
     <button class="addline" id="addKid">+ Add kid</button>
     <p class="hint">"Everyone" is always there for shared costs.</p>
+
+    <h4>Cards</h4>
+    <div id="sCards"></div>
+    <button class="addline" id="addCard">+ Add card</button>
+    <p class="hint">Just a nickname, like "Chase Visa" or "Amex ending 4417". Never type the full card number.</p>
 
     <div class="btns">
       <button class="btn" id="setCancel">Cancel</button>
@@ -250,9 +271,12 @@ const DEFAULT_SETTINGS = {
   title:'Hamilton Academy Talky Pad',
   categories:[
     {id:'classes', name:'Classes', color:'#F4A6BD'},
-    {id:'materials', name:'Materials', color:'#A8DCC8'}
+    {id:'materials', name:'Materials', color:'#A8DCC8'},
+    {id:'trips', name:'Trips', color:'#FFD89B'}
   ],
-  kids:['Trevor','Preston','Piper']
+  kids:['Trevor','Preston','Piper'],
+  cards:[],
+  v2:true
 };
 
 let settings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
@@ -273,6 +297,15 @@ function toast(msg){ const t=$('toast'); t.textContent=msg; t.classList.add('sho
 function catById(id){ return settings.categories.find(c=>c.id===id) || {id:'none', name:'No category', color:'#C9C2B5'}; }
 
 /* ---------- Storage ---------- */
+function upgradeSettings(){
+  if(settings.v2) return false;
+  if(!Array.isArray(settings.categories)) settings.categories=[];
+  if(!settings.categories.some(c=>c.id==='trips' || /trip/i.test(c.name)))
+    settings.categories.push({id:'trips', name:'Trips', color:'#FFD89B'});
+  if(!Array.isArray(settings.cards)) settings.cards=[];
+  settings.v2=true;
+  return true;
+}
 function localLoad(){
   try{ const s=localStorage.getItem('hsl_settings'); if(s) settings=JSON.parse(s); }catch(e){}
   try{ const e=localStorage.getItem('hsl_expenses'); if(e) expenses=JSON.parse(e); }catch(e){}
@@ -305,7 +338,7 @@ function start(){
       db = firebase.firestore();
       $('status').textContent='Connecting…';
       db.collection('settings').doc('main').onSnapshot(doc=>{
-        if(doc.exists){ settings=doc.data(); render(); }
+        if(doc.exists){ settings=doc.data(); if(upgradeSettings()) db.collection('settings').doc('main').set(settings); render(); }
         else db.collection('settings').doc('main').set(settings);
       });
       db.collection('expenses').onSnapshot(snap=>{
@@ -315,11 +348,11 @@ function start(){
         render();
       }, ()=>{ $('status').textContent='Cloud not connected. Check the Firebase setup.'; $('status').className='status warn'; });
     }catch(e){
-      db=null; localLoad();
+      db=null; localLoad(); if(upgradeSettings()) localSave();
       $('status').textContent='Cloud not connected. Saving on this device.'; $('status').className='status warn';
     }
   } else {
-    localLoad();
+    localLoad(); if(upgradeSettings()) localSave();
     $('status').textContent='Saving on this device only (cloud not set up yet)';
     $('status').className='status warn';
   }
@@ -402,7 +435,7 @@ function render(){
       ${g.map(x=>{
         const c=catById(x.cat);
         const d=new Date(x.date+'T12:00:00');
-        const meta=[d.toLocaleDateString('en-US',{month:'short',day:'numeric'}), x.vendor, x.kid].filter(Boolean).map(esc).join(', ');
+        const meta=[d.toLocaleDateString('en-US',{month:'short',day:'numeric'}), x.vendor, x.kid, x.card].filter(Boolean).map(esc).join(', ');
         return `<button class="entry" data-id="${esc(x.id)}"><span class="tag" style="background:${c.color}"></span>
           <span class="main"><div class="what">${esc(x.item||c.name)}</div><div class="meta">${meta}</div></span>
           <span class="amt">${money(x.amount)}</span></button>`;
@@ -430,12 +463,18 @@ function openExpense(id){
   $('fKid').innerHTML = ['Everyone'].concat(settings.kids).map(k=>`<option>${esc(k)}</option>`).join('');
   if(x && x.kid && !['Everyone'].concat(settings.kids).includes(x.kid)) $('fKid').insertAdjacentHTML('beforeend',`<option>${esc(x.kid)}</option>`);
   $('fKid').value = x ? (x.kid||'Everyone') : 'Everyone';
+  const cards = settings.cards||[];
+  $('fCard').innerHTML = `<option value="">${cards.length?'Choose':'Add cards in ⚙︎'}</option>` + cards.map(c=>`<option>${esc(c)}</option>`).join('');
+  if(x && x.card && !cards.includes(x.card)) $('fCard').insertAdjacentHTML('beforeend',`<option>${esc(x.card)}</option>`);
+  $('fCard').value = x ? (x.card||'') : '';
+  $('micLine').style.display = SR ? 'flex' : 'none';
+  stopTalk(true);
   $('fNotes').value = x ? x.notes||'' : '';
   $('delWrap').style.display = x ? 'flex' : 'none';
   $('expBg').classList.add('open');
 }
 $('addBtn').onclick = ()=>openExpense();
-$('expCancel').onclick = ()=>$('expBg').classList.remove('open');
+$('expCancel').onclick = ()=>{ stopTalk(true); $('expBg').classList.remove('open'); };
 $('expSave').onclick = ()=>{
   const amount = parseFloat($('fAmount').value);
   if(!pickedCat){ toast('Pick a category'); return; }
@@ -450,6 +489,7 @@ $('expSave').onclick = ()=>{
     date: $('fDate').value,
     vendor: $('fVendor').value.trim(),
     kid: $('fKid').value,
+    card: $('fCard').value,
     notes: $('fNotes').value.trim(),
     created: old ? (old.created||Date.now()) : Date.now()
   };
@@ -486,6 +526,13 @@ function renderSettings(){
       <input class="field" data-kname="${i}" value="${esc(k)}" aria-label="Kid name">
       <button type="button" class="mini" data-kdel="${i}" aria-label="Remove">✕</button>
     </div>`).join('');
+  $('sCards').innerHTML = draft.cards.map((k,i)=>`
+    <div class="edrow">
+      <input class="field" data-cardname="${i}" value="${esc(k)}" placeholder="Chase Visa" aria-label="Card nickname">
+      <button type="button" class="mini" data-carddel="${i}" aria-label="Remove">✕</button>
+    </div>`).join('');
+  document.querySelectorAll('[data-cardname]').forEach(el=>el.oninput=()=>{ draft.cards[+el.dataset.cardname]=el.value; });
+  document.querySelectorAll('[data-carddel]').forEach(b=>b.onclick=()=>{ draft.cards.splice(+b.dataset.carddel,1); renderSettings(); });
 
   document.querySelectorAll('[data-cname]').forEach(el=>el.oninput=()=>{ draft.categories[+el.dataset.cname].name=el.value; });
   document.querySelectorAll('[data-kname]').forEach(el=>el.oninput=()=>{ draft.kids[+el.dataset.kname]=el.value; });
@@ -503,6 +550,7 @@ function renderSettings(){
 }
 $('settingsBtn').onclick = ()=>{
   draft = JSON.parse(JSON.stringify(settings));
+  if(!Array.isArray(draft.cards)) draft.cards=[];
   openPalette = null;
   $('sTitle').value = draft.title||'';
   renderSettings();
@@ -515,6 +563,11 @@ $('addCat').onclick = ()=>{
   renderSettings();
   const inputs=document.querySelectorAll('[data-cname]'); inputs[inputs.length-1].focus();
 };
+$('addCard').onclick = ()=>{
+  draft.cards.push('');
+  renderSettings();
+  const inputs=document.querySelectorAll('[data-cardname]'); inputs[inputs.length-1].focus();
+};
 $('addKid').onclick = ()=>{
   draft.kids.push('');
   renderSettings();
@@ -525,6 +578,7 @@ $('setSave').onclick = ()=>{
   draft.title = $('sTitle').value.trim() || 'Hamilton Academy Talky Pad';
   draft.categories = draft.categories.map(c=>({...c, name:c.name.trim()})).filter(c=>c.name);
   draft.kids = draft.kids.map(k=>k.trim()).filter(Boolean);
+  draft.cards = draft.cards.map(k=>k.trim()).filter(Boolean);
   settings = draft;
   if(catFilter!=='all' && !settings.categories.some(c=>c.id===catFilter)) catFilter='all';
   saveSettings();
@@ -539,9 +593,9 @@ $('search').oninput = render;
 [$('expBg'),$('setBg')].forEach(bg=>bg.addEventListener('click',e=>{ if(e.target===bg) bg.classList.remove('open'); }));
 
 $('csvBtn').onclick = ()=>{
-  const rows=[['Date','Month','Category','Item','Vendor','For','Amount','Notes']];
+  const rows=[['Date','Month','Category','Item','Vendor','For','Paid with','Amount','Notes']];
   Object.values(expenses).sort((a,b)=>a.date.localeCompare(b.date)).forEach(x=>{
-    rows.push([x.date, MONTHS[+x.date.slice(5,7)-1]+' '+x.date.slice(0,4), catById(x.cat).name, x.item||'', x.vendor||'', x.kid||'', (+x.amount||0).toFixed(2), x.notes||'']);
+    rows.push([x.date, MONTHS[+x.date.slice(5,7)-1]+' '+x.date.slice(0,4), catById(x.cat).name, x.item||'', x.vendor||'', x.kid||'', x.card||'', (+x.amount||0).toFixed(2), x.notes||'']);
   });
   const csv = rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(',')).join('\n');
   const blob = new Blob([csv],{type:'text/csv'});
@@ -551,6 +605,105 @@ $('csvBtn').onclick = ()=>{
   document.body.appendChild(a); a.click(); a.remove();
   toast('Spreadsheet downloaded');
 };
+
+/* ---------- Talk to fill ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, talking = false, heardText = '';
+const KEYWORDS = {
+  classes:['class','classes','lesson','lessons','co-op','coop','tuition','course','registration','tutor','tutoring'],
+  materials:['book','books','workbook','curriculum','supplies','supply','kit','material','materials','notebook','pencils','paper','art supplies'],
+  trips:['trip','field trip','museum','zoo','aquarium','park','tickets','ticket','admission','farm','gas','parking','tolls','toll']
+};
+const wordRe = w => new RegExp('\\b'+w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\b','i');
+
+function parseSpeech(t){
+  const out = {}; let rest = ' '+t+' ';
+  const low = t.toLowerCase();
+  // amount
+  let m = rest.match(/\$\s?(\d[\d,]*(?:\.\d{1,2})?)/) || rest.match(/(\d[\d,]*(?:\.\d{1,2})?)\s*(?:dollars?|bucks|usd)\b/i);
+  if(!m){ m = rest.match(/\b(\d[\d,]*(?:\.\d{1,2})?)\b/); }
+  if(m){
+    out.amount = parseFloat(m[1].replace(/,/g,''));
+    const cents = rest.match(/(?:and\s+)?(\d{1,2})\s*cents?\b/i);
+    if(cents && !/\./.test(m[1])){ out.amount += (+cents[1])/100; rest = rest.replace(cents[0],' '); }
+    rest = rest.replace(m[0],' ');
+  }
+  // date
+  if(/\byesterday\b/i.test(rest)){ const d=new Date(); d.setDate(d.getDate()-1); out.date=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+  rest = rest.replace(/\b(today|yesterday)\b/ig,' ');
+  // card
+  for(const c of (settings.cards||[])){
+    const first = c.split(/\s+/)[0];
+    if(wordRe(c).test(rest)){ out.card=c; rest=rest.replace(new RegExp('\\b(?:paid\\s+)?(?:with|on|using)?\\s*(?:my\\s+|the\\s+)?'+c.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?:\\s+card)?\\b','i'),' '); break; }
+    if(first.length>2 && wordRe(first).test(rest)){ out.card=c; rest=rest.replace(new RegExp('\\b(?:paid\\s+)?(?:with|on|using)?\\s*(?:my\\s+|the\\s+)?'+first+'(?:\\s+card)?\\b','i'),' '); break; }
+  }
+  rest = rest.replace(/\bpaid\b/ig,' ');
+  // kid
+  if(/\b(everyone|all (?:the )?kids|all of them)\b/i.test(rest)){ out.kid='Everyone'; rest=rest.replace(/\bfor\s+(everyone|all (?:the )?kids|all of them)\b|\b(everyone|all (?:the )?kids|all of them)\b/ig,' '); }
+  else for(const k of settings.kids){ if(wordRe(k).test(rest)){ out.kid=k; rest=rest.replace(new RegExp('\\b(?:for\\s+)?'+k+'\\b','i'),' '); break; } }
+  // vendor
+  const v = rest.match(/\b(?:at|from)\s+(?:the\s+)?([a-z0-9'&.\- ]+?)(?=\s+(?:for|with|on|using)\b|[,.;]|\s*$)/i);
+  if(v && v[1].trim()){ out.vendor = v[1].trim().replace(/\b\w/g,ch=>ch.toUpperCase()); rest = rest.replace(v[0],' '); }
+  // category: by its own name first, then keywords
+  for(const c of settings.categories){
+    const n=c.name.toLowerCase(), single=n.replace(/e?s$/,'');
+    if(wordRe(n).test(low) || (single.length>2 && wordRe(single).test(low))){ out.cat=c.id; break; }
+  }
+  if(!out.cat){
+    for(const [id,words] of Object.entries(KEYWORDS)){
+      if(settings.categories.some(c=>c.id===id) && words.some(w=>wordRe(w).test(low))){ out.cat=id; break; }
+    }
+  }
+  // item = what's left
+  let item = rest.replace(/\b(dollars?|bucks|and|for|with|on|of|the|a|an|i|spent|paid|bought|buy|it|was|cost|costs)\b/ig,' ').replace(/[,.;$]/g,' ').replace(/\s+/g,' ').trim();
+  if(item){ out.item = item.charAt(0).toUpperCase()+item.slice(1); }
+  return out;
+}
+
+function applySpeech(t){
+  const r = parseSpeech(t);
+  if(r.cat){ pickedCat=r.cat; renderCatPick(); }
+  if(r.item) $('fItem').value = r.item;
+  if(r.amount!=null && !isNaN(r.amount)) $('fAmount').value = (Math.round(r.amount*100)/100).toString();
+  if(r.date) $('fDate').value = r.date;
+  if(r.vendor) $('fVendor').value = r.vendor;
+  if(r.kid) $('fKid').value = r.kid;
+  if(r.card) $('fCard').value = r.card;
+}
+
+function startTalk(){
+  if(!SR){ toast('Use the 🎤 on your keyboard to talk'); $('fItem').focus(); return; }
+  stopTalk(true);
+  heardText='';
+  rec = new SR();
+  rec.lang = 'en-US'; rec.interimResults = true; rec.continuous = false;
+  $('talk').className='talk on'; $('heard').textContent='Listening… try "Museum trip 45 dollars at the Liberty Science Center for Piper, paid with Chase"';
+  $('micLine').style.display='none';
+  rec.onresult = e=>{
+    let txt=''; for(let i=0;i<e.results.length;i++) txt+=e.results[i][0].transcript;
+    heardText = txt; $('heard').textContent = '"'+txt+'"'; applySpeech(txt);
+  };
+  rec.onerror = e=>{
+    talking=false; $('talk').className='talk on done';
+    $('heard').textContent = e.error==='not-allowed' || e.error==='service-not-allowed'
+      ? 'Microphone is blocked. Allow it for Safari in Settings, or use the 🎤 on your keyboard.'
+      : (e.error==='no-speech' ? "I didn't hear anything. Tap 🎤 to try again." : 'Could not listen. Tap 🎤 to try again.');
+    $('micLine').style.display='flex';
+  };
+  rec.onend = ()=>{
+    talking=false;
+    if(heardText){ $('talk').className='talk on done'; toast('Check it, then tap Save'); }
+    $('micLine').style.display='flex';
+  };
+  try{ rec.start(); talking=true; }catch(e){ toast('Could not start the microphone'); }
+}
+function stopTalk(hide){
+  if(rec){ try{ rec.stop(); }catch(e){} }
+  if(hide){ rec=null; $('talk').className='talk'; }
+}
+$('talkStop').onclick = ()=>stopTalk(false);
+$('micInSheet').onclick = startTalk;
+$('micBtn').onclick = ()=>{ openExpense(); startTalk(); };
 
 start();
 </script>
