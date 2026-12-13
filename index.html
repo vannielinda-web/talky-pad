@@ -7,8 +7,11 @@
 <meta name="apple-mobile-web-app-title" content="Talky Pad">
 <meta name="theme-color" content="#FCE8EE">
 <title>Hamilton Academy Talky Pad</title>
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌷</text></svg>">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=2">
+<link rel="icon" type="image/png" sizes="180x180" href="apple-touch-icon.png?v=2">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="manifest" href="manifest.json">
+<meta name="mobile-web-app-capable" content="yes">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,700;1,9..144,500&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
@@ -470,8 +473,7 @@ function openExpense(id){
   if(x && x.kid && !['Everyone'].concat(settings.kids).includes(x.kid)) $('fKid').insertAdjacentHTML('beforeend',`<option>${esc(x.kid)}</option>`);
   $('fKid').value = x ? (x.kid||'Everyone') : 'Everyone';
   const cards = settings.cards||[];
-  $('fCard').innerHTML = `<option value="">${cards.length?'Choose':'Add cards in ⚙︎'}</option>` + cards.map(c=>`<option>${esc(c)}</option>`).join('');
-  if(x && x.card && !cards.includes(x.card)) $('fCard').insertAdjacentHTML('beforeend',`<option>${esc(x.card)}</option>`);
+  fillCards(x && x.card && !cards.includes(x.card) ? x.card : null);
   $('fCard').value = x ? (x.card||'') : '';
   $('micLine').style.display = SR ? 'flex' : 'none';
   stopTalk(true);
@@ -479,6 +481,22 @@ function openExpense(id){
   $('delWrap').style.display = x ? 'flex' : 'none';
   $('expBg').classList.add('open');
 }
+function fillCards(extra){
+  const cards = settings.cards||[];
+  $('fCard').innerHTML = '<option value="">Choose</option>'
+    + cards.map(c=>`<option>${esc(c)}</option>`).join('')
+    + (extra ? `<option>${esc(extra)}</option>` : '')
+    + '<option value="__new">+ Add a new card</option>';
+}
+$('fCard').onchange = ()=>{
+  if($('fCard').value!=='__new') return;
+  const name = (prompt('Card nickname (like "Chase Sapphire"). Never the full number.')||'').trim();
+  if(!name){ $('fCard').value=''; return; }
+  if(!Array.isArray(settings.cards)) settings.cards=[];
+  if(!settings.cards.includes(name)){ settings.cards.push(name); saveSettings(); }
+  fillCards(); $('fCard').value=name;
+  toast('Card added');
+};
 $('addBtn').onclick = ()=>openExpense();
 $('expCancel').onclick = ()=>{ stopTalk(true); $('expBg').classList.remove('open'); };
 $('expSave').onclick = ()=>{
