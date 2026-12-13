@@ -275,8 +275,9 @@ const DEFAULT_SETTINGS = {
     {id:'trips', name:'Trips', color:'#FFD89B'}
   ],
   kids:['Trevor','Preston','Piper'],
-  cards:[],
-  v2:true
+  cards:['Chase Prime','Chase Sapphire','Capital One'],
+  v2:true,
+  v3:true
 };
 
 let settings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
@@ -298,7 +299,12 @@ function catById(id){ return settings.categories.find(c=>c.id===id) || {id:'none
 
 /* ---------- Storage ---------- */
 function upgradeSettings(){
-  if(settings.v2) return false;
+  let changed=false;
+  if(!settings.v3){
+    if(!Array.isArray(settings.cards) || !settings.cards.length) settings.cards=['Chase Prime','Chase Sapphire','Capital One'];
+    settings.v3=true; changed=true;
+  }
+  if(settings.v2) return changed;
   if(!Array.isArray(settings.categories)) settings.categories=[];
   if(!settings.categories.some(c=>c.id==='trips' || /trip/i.test(c.name)))
     settings.categories.push({id:'trips', name:'Trips', color:'#FFD89B'});
@@ -632,10 +638,15 @@ function parseSpeech(t){
   if(/\byesterday\b/i.test(rest)){ const d=new Date(); d.setDate(d.getDate()-1); out.date=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
   rest = rest.replace(/\b(today|yesterday)\b/ig,' ');
   // card
-  for(const c of (settings.cards||[])){
-    const first = c.split(/\s+/)[0];
-    if(wordRe(c).test(rest)){ out.card=c; rest=rest.replace(new RegExp('\\b(?:paid\\s+)?(?:with|on|using)?\\s*(?:my\\s+|the\\s+)?'+c.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?:\\s+card)?\\b','i'),' '); break; }
-    if(first.length>2 && wordRe(first).test(rest)){ out.card=c; rest=rest.replace(new RegExp('\\b(?:paid\\s+)?(?:with|on|using)?\\s*(?:my\\s+|the\\s+)?'+first+'(?:\\s+card)?\\b','i'),' '); break; }
+  {
+    const cards=(settings.cards||[]), esc2=w=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    const lead='\\b(?:paid\\s+)?(?:with|on|using)?\\s*(?:my\\s+|the\\s+)?';
+    const tryWord=(c,w)=>{ if(w.length>2 && wordRe(w).test(rest)){ out.card=c; rest=rest.replace(new RegExp(lead+esc2(w)+'(?:\\s+card)?\\b','i'),' '); return true; } return false; };
+    // 1) full name, 2) a word only that card has (Sapphire, Prime), 3) any word of it
+    cards.some(c=>tryWord(c,c)) ||
+    cards.some(c=>c.split(/\s+/).some(w=>!cards.some(o=>o!==c && wordRe(w).test(o)) && tryWord(c,w))) ||
+    cards.some(c=>c.split(/\s+/).some(w=>tryWord(c,w)));
+    if(out.card) rest=rest.replace(/\bcards?\b/ig,' ');
   }
   rest = rest.replace(/\bpaid\b/ig,' ');
   // kid
