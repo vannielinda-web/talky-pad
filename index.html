@@ -1055,6 +1055,57 @@ function parseReceipt(text){
   return out;
 }
 
+/* Venmo and other payment screenshots: "You paid Someone   - $30.00", date, note */
+const PAYAMT = /([-\u2013\u2014~+]\s?)?[$S]\s?(\d{1,3}(?:,\d{3})+|\d{1,5})\s?[.,]\s?(\d{2})(?!\d)/;
+const payNum = m => parseFloat(m[2].replace(/,/g,'')+'.'+m[3]);
+function payDate(l){
+  const f=findDate(l.replace(/\b((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\.?(\d{1,2})\b/ig,'$1 $2'),true); if(f) return f.date;
+  const m=l.match(/\b(\d{1,2})\s?(m|h|d)\b(?!\w)/), y=/\byesterday\b/i.test(l); if(!m && !y) return null;
+  const d=new Date(); if(y) d.setDate(d.getDate()-1); else if(m[2]==='d') d.setDate(d.getDate()-(+m[1])); else if(m[2]==='h') d.setHours(d.getHours()-(+m[1]));
+  return isoDate(d.getFullYear(),d.getMonth()+1,d.getDate());
+}
+const onlyDate = l => !!payDate(l) && !(l.replace(/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun|yesterday|ago)[a-z]*/ig,' ').match(/[a-z]{3,}/i));
+function payCat(note){
+  const on=id=>settings.categories.some(c=>c.id===id), hit=(set,id)=>(set[id]||[]).some(w=>wordRe(w).test(note));
+  if(on('other') && hit(KEYWORDS,'other')) return 'other';
+  const n=parseNote(note).cat; if(n) return n;
+  return ['trips','classes','materials'].find(id=>on(id) && hit(RECEIPT_WORDS,id));
+}
+function parsePayments(text){
+  const lines=text.split('\n').map(l=>fixDigits(l.trim())).filter(Boolean), pays=[]; let received=0;
+  const start=/\b(?:you|yau|yeu)\s*(?:paid|pald|pa[il1]d)\b/i, any=/\bpaid\b|\bcharged\b|\btransfer/i;
+  const clean=s=>s.replace(PAYAMT,' ').replace(/[^\w\s&'.,:!?/-]/g,' ').replace(/\s+/g,' ').replace(/^[\W_]+|[\W_]+$/g,'').trim();
+  for(let i=0;i<lines.length;i++){
+    if(!start.test(lines[i])){ if(/\b(?:paid|charged)\s+you\b/i.test(lines[i])) received++; continue; }
+    let end=i+1; while(end<lines.length && end<i+7 && !any.test(lines[end])) end++;
+    const x={vendor:clean(lines[i].split(start)[1]||''), item:''}; let m=lines[i].match(PAYAMT), dated=false;
+    for(let j=i+1;j<end;j++){
+      if(!m && PAYAMT.test(lines[j])){ m=lines[j].match(PAYAMT); if(!/[a-z]{3}/i.test(clean(lines[j]))) continue; }
+      const d=!dated && onlyDate(lines[j]) && payDate(lines[j]), rest=clean(lines[j]);
+      if(d){ x.date=d; dated=true; continue; }
+      if(!x.item && (rest.match(/[a-z]{3,}/ig)||[]).length && !/^(?:like|comment|private|public|friends|complete)$/i.test(rest)) x.item=rest.slice(0,80);
+    }
+    if(!x.date && x.item){ const d=payDate(x.item); if(d) x.date=d; }
+    if(m){ x.amount=payNum(m); if(/\+/.test(m[1]||'')){ received++; continue; } }
+    pays.push(x);
+  }
+  // one payment opened up: a name, then - $30.00, then the note
+  if(!pays.length && !received){
+    const at=lines.map((l,i)=>[l.match(PAYAMT),i]).filter(([m])=>m), minus=at.filter(([m])=>m[1]&&!/\+/.test(m[1]));
+    if(minus.length===1 && at.length===1){
+      const i=minus[0][1], word=l=>l && (l.match(/[a-z]{3,}/ig)||[]).length && !/transaction|details|^back|status|complete|\bpaid\b|payment|\bid\b|@/i.test(l) && !onlyDate(l);
+      const same=clean(lines[i]), up=/[a-z]{3}/i.test(same)?same:clean(lines.slice(Math.max(0,i-3),i).reverse().find(word)||''), note=lines.slice(i+1,i+4).find(word);
+      const d=findDate(text); pays.push({vendor:up,item:note?clean(note).slice(0,80):'',amount:payNum(minus[0][0]),date:d?d.date:null});
+    }
+  }
+  pays.forEach(x=>{
+    x.cat=payCat(x.item);
+    const kids=settings.kids.filter(k=>wordRe(k).test(x.item)); if(kids.length===1) x.kid=kids[0];
+    const v=(settings.cards||[]).find(c=>/venmo/i.test(c)); if(v) x.card=v;
+  });
+  return {pays,received};
+}
+
 /* reading the picture: clean it up, read it a few ways, keep the answer they agree on */
 function loadTess(){
   return window.Tesseract ? Promise.resolve() : new Promise((ok,no)=>{ const s=document.createElement('script'); s.src=TESS; s.onload=ok; s.onerror=()=>{ s.remove(); no(new Error('net')); }; document.head.appendChild(s); });
@@ -1141,6 +1192,8 @@ async function readPass(canvas,psm){
   const best=(two.rank>one.rank || (one.amount==null && two.amount!=null)) ? two : one, other=best===one?two:one;
   Object.keys(other).forEach(k=>{ if(best[k]==null||best[k]==='') best[k]=other[k]; });
   best.conf=d.confidence||0;
+  const p1=parsePayments(linesFrom(d.words)), p2=parsePayments(d.text), full=p=>p.pays.filter(x=>x.amount!=null).length*10+p.pays.filter(x=>x.date).length+p.pays.filter(x=>x.item).length;
+  best.pay=full(p2)>full(p1)?p2:p1;
   return best;
 }
 async function readReceipt(file){
@@ -1168,8 +1221,18 @@ async function readReceipt(file){
   const got=[];
   for(const [t,clean,flip,psm] of plan){
     const r=await readPass(make(t,clean,flip),psm); got.push(r);
+    const seen=got.filter(o=>o.pay.pays.length||o.pay.received);
+    if(seen.length){ // payments: stop when two readings agree
+      const key=o=>o.pay.received+'|'+o.pay.pays.map(x=>x.amount).join(); if(seen.length>1 && seen.some((o,i)=>seen.some((q,j)=>j>i && key(o)===key(q) && !/\|(?:$|,|.*,,|.*,$)/.test(key(o)+(o.pay.pays.length?'':'x'))))) break; continue; }
     if(got.length<2 && !r.date) continue;
     if(r.proved || (r.rank>=2 && got.some(o=>o!==r && o.amount===r.amount && o.rank>=2))) break;
+  }
+  const paid=got.filter(r=>r.pay.pays.length||r.pay.received);
+  if(paid.length){
+    const good=r=>r.pay.pays.filter(x=>x.amount!=null).length*10+r.pay.pays.filter(x=>x.date).length*2+r.pay.pays.filter(x=>x.item).length+r.conf/100;
+    const top=paid.slice().sort((a,b)=>good(b)-good(a))[0];
+    top.pay.pays.forEach((x,i)=>{ x.sure=x.amount!=null && paid.some(o=>o!==top && o.pay.pays.length===top.pay.pays.length && o.pay.pays[i].amount===x.amount); });
+    return {pays:top.pay.pays,received:top.pay.received};
   }
   // vote
   const out={}, tally=(k,wt)=>{ const m=new Map(); got.forEach(r=>{ if(r[k]!=null&&r[k]!=='') m.set(r[k],(m.get(r[k])||0)+wt(r)); }); return [...m].sort((a,b)=>b[1]-a[1]); };
@@ -1184,7 +1247,7 @@ async function readReceipt(file){
 
 /* putting it in the ledger */
 function mergeNote(x,note){ ['cat','item','amount','date','vendor','kid','card'].forEach(k=>{ if(note[k]!=null && note[k]!=='') x[k]=note[k]; }); return x; }
-function describe(x){ return money(x.amount)+(x.vendor?' from '+x.vendor:'')+', '+niceDate(x.date)+(x.kid&&x.kid!=='Everyone'?', for '+x.kid:'')+(x.card?', '+x.card:''); }
+function describe(x){ return money(x.amount)+(x.item?', '+x.item:'')+(x.vendor?', '+x.vendor:'')+', '+niceDate(x.date)+(x.kid&&x.kid!=='Everyone'?', for '+x.kid:'')+(x.card?', '+x.card:''); }
 function savedActs(el,id){
   return [{label:'Edit',go:()=>{ if(expenses[id]) openExpense(id); else toast('That one was deleted'); }},
           {label:'Undo',go:()=>{ if(expenses[id]) deleteExpense(id); if(lastReceiptId===id) lastReceiptId=null; rewrite(el,'Removed.'); }}];
@@ -1235,6 +1298,12 @@ async function runQueue(){
     try{
       const x=await readReceipt(job.file); if(rcptQueue[0]!==job) continue;
       const note=job.note?parseNote(job.note):{};
+      if(x.pays){
+        if(x.pays.length>1) delete note.amount;
+        if(!x.pays.length) rewrite(job.el,'That looks like money you received, so I did not add it.');
+        x.pays.forEach((p,i)=>{ mergeNote(p,note); if(note.amount!=null) p.sure=true; if(!p.date){ p.date=today(); p.noDate=true; } putAway(i?say(''):job.el,p); });
+        rcptQueue.shift(); continue;
+      }
       mergeNote(x,note); if(note.amount!=null) x.sure=true;
       if(!x.date){ x.date=today(); x.noDate=true; }
       putAway(job.el,x);
@@ -1263,7 +1332,7 @@ $('chatForm').onsubmit = e=>{
   if(last){
     if(!known){ say("I didn't catch that. Try something like: Trips, for Piper."); return; }
     const x=mergeNote({...last},n); year=+x.date.slice(0,4); saveExpense(x);
-    const el=say('Changed. It\'s in '+catById(x.cat).name+' now: '+(x.item?x.item+', ':'')+describe(x)+'.'); setActs(el,[savedActs(el,x.id)[0],{label:'Undo',go:()=>{ if(expenses[last.id]){ year=+last.date.slice(0,4); saveExpense(last); } rewrite(el,'Changed back to '+catById(last.cat).name+': '+describe(last)+'.'); }}]); $('chatlog').scrollTop=$('chatlog').scrollHeight; return;
+    const el=say('Changed. It\'s in '+catById(x.cat).name+' now: '+describe(x)+'.'); setActs(el,[savedActs(el,x.id)[0],{label:'Undo',go:()=>{ if(expenses[last.id]){ year=+last.date.slice(0,4); saveExpense(last); } rewrite(el,'Changed back to '+catById(last.cat).name+': '+describe(last)+'.'); }}]); $('chatlog').scrollTop=$('chatlog').scrollHeight; return;
   }
   heldNote=[heldNote,t].filter(Boolean).join(', '); say('Got it. Now add the receipt.');
 };
