@@ -160,6 +160,21 @@ textarea.field{min-height:70px;resize:vertical}
 .catpick .chip{background:var(--blush)}
 .catpick .chip.on{background:var(--berry)}
 
+/* Big calendar */
+.datebtn{text-align:left;display:flex;justify-content:space-between;align-items:center;gap:6px;white-space:nowrap}
+.cal{display:none;border:1.5px solid var(--line);border-radius:22px;background:var(--blush);padding:14px 10px 12px;margin-top:12px}
+.cal.open{display:block}
+.calhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.calhead b{font-family:var(--serif);font-size:1.45rem;font-weight:700}
+.calhead button{width:52px;height:52px;border-radius:50%;border:1.5px solid var(--line);background:var(--white);font-size:1.7rem;line-height:1;color:var(--rose-dark)}
+.calgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
+.calgrid span{font-weight:700;font-size:.9rem;color:var(--soft);padding:4px 0}
+.calgrid button{height:54px;border:none;border-radius:16px;background:var(--white);font-size:1.25rem;font-weight:700;padding:0}
+.calgrid button:hover{background:var(--petal)}
+.calgrid button.now{box-shadow:inset 0 0 0 2px var(--rose)}
+.calgrid button.on{background:var(--rose-dark);color:var(--white)}
+.caltoday{width:100%;margin-top:10px;border:1.5px solid var(--petal);background:var(--white);border-radius:999px;padding:12px;font-weight:800;color:var(--rose-dark)}
+
 /* Settings editor rows */
 .edrow{display:flex;gap:6px;align-items:center;margin-bottom:8px}
 .edrow .field{flex:1;min-width:0}
@@ -246,7 +261,12 @@ textarea.field{min-height:70px;resize:vertical}
     <input class="field" id="fItem" placeholder="Fall art class, Math workbook…">
     <div class="row2">
       <div><label for="fAmount">Amount</label><input class="field" id="fAmount" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0.00"></div>
-      <div><label for="fDate">Date</label><input class="field" id="fDate" type="date"></div>
+      <div><label for="fDateBtn">Date</label><button type="button" class="field datebtn" id="fDateBtn" aria-expanded="false" aria-controls="cal"><span id="fDateText"></span><span aria-hidden="true">▾</span></button><input type="hidden" id="fDate"></div>
+    </div>
+    <div class="cal" id="cal">
+      <div class="calhead"><button type="button" id="calPrev" aria-label="Previous month">‹</button><b id="calTitle" aria-live="polite"></b><button type="button" id="calNext" aria-label="Next month">›</button></div>
+      <div class="calgrid" id="calGrid"></div>
+      <button type="button" class="caltoday" id="calToday">Today</button>
     </div>
     <label for="fVendor">Vendor</label>
     <input class="field" id="fVendor" placeholder="Co-op, Amazon, teacher's name…">
@@ -326,12 +346,14 @@ const DEFAULT_SETTINGS = {
   categories:[
     {id:'classes', name:'Classes', color:'#F4A6BD'},
     {id:'materials', name:'Materials', color:'#A8DCC8'},
-    {id:'trips', name:'Trips', color:'#FFD89B'}
+    {id:'trips', name:'Trips', color:'#FFD89B'},
+    {id:'other', name:'Other', color:'#CDB8F0'}
   ],
   kids:['Trevor','Preston','Piper'],
   cards:['Chase Prime','Chase Sapphire','Capital One'],
   v2:true,
-  v3:true
+  v3:true,
+  v4:true
 };
 
 let settings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
@@ -354,6 +376,14 @@ function catById(id){ return settings.categories.find(c=>c.id===id) || {id:'none
 /* ---------- Storage ---------- */
 function upgradeSettings(){
   let changed=false;
+  if(!settings.v4){
+    if(!Array.isArray(settings.categories)) settings.categories=[];
+    if(!settings.categories.some(c=>c.id==='other' || /^(other|misc)/i.test(c.name))){
+      const used=settings.categories.map(c=>c.color);
+      settings.categories.push({id:'other', name:'Other', color:['#CDB8F0'].concat(PALETTE).find(p=>!used.includes(p))||'#CDB8F0'});
+    }
+    settings.v4=true; changed=true;
+  }
   if(!settings.v3){
     if(!Array.isArray(settings.cards) || !settings.cards.length) settings.cards=['Chase Prime','Chase Sapphire','Capital One'];
     settings.v3=true; changed=true;
@@ -545,6 +575,32 @@ function render(){
   document.querySelectorAll('.entry').forEach(b=>b.onclick=()=>openExpense(b.dataset.id));
 }
 
+/* ---------- Big calendar ---------- */
+let calY=0, calM=0;
+(()=>{ // keep the button's words matching the date, whoever sets it
+  const el=$('fDate'), p=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');
+  Object.defineProperty(el,'value',{get(){ return p.get.call(el); }, set(v){ p.set.call(el,v); $('fDateText').textContent = v ? new Date(v+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : 'Pick a date'; if($('cal').classList.contains('open')) showCal(true); }});
+})();
+function showCal(open){
+  $('cal').classList.toggle('open',open); $('fDateBtn').setAttribute('aria-expanded',open);
+  if(!open) return;
+  const v=$('fDate').value||today(); calY=+v.slice(0,4); calM=+v.slice(5,7)-1; drawCal();
+}
+function drawCal(){
+  $('calTitle').textContent=MONTHS[calM]+' '+calY;
+  const first=new Date(calY,calM,1).getDay(), days=new Date(calY,calM+1,0).getDate(), sel=$('fDate').value, now=today();
+  let h=['Su','Mo','Tu','We','Th','Fr','Sa'].map(d=>`<span>${d}</span>`).join('')+'<i></i>'.repeat(first);
+  for(let d=1;d<=days;d++){ const iso=calY+'-'+String(calM+1).padStart(2,'0')+'-'+String(d).padStart(2,'0');
+    h+=`<button type="button" data-d="${iso}" class="${iso===sel?'on':''}${iso===now?' now':''}" aria-label="${MONTHS[calM]} ${d}"${iso===sel?' aria-pressed="true"':''}>${d}</button>`; }
+  $('calGrid').innerHTML=h;
+}
+function pickDay(d){ showCal(false); $('fDate').value=d; $('fDateBtn').focus(); }
+$('fDateBtn').onclick = ()=>{ const o=!$('cal').classList.contains('open'); showCal(o); if(o) $('cal').scrollIntoView({block:'nearest',behavior:'smooth'}); };
+$('calGrid').onclick = e=>{ const b=e.target.closest('[data-d]'); if(b) pickDay(b.dataset.d); };
+$('calToday').onclick = ()=>pickDay(today());
+$('calPrev').onclick = ()=>{ if(--calM<0){ calM=11; calY--; } drawCal(); };
+$('calNext').onclick = ()=>{ if(++calM>11){ calM=0; calY++; } drawCal(); };
+
 /* ---------- Expense sheet ---------- */
 function renderCatPick(){
   $('fCat').innerHTML = settings.categories.map(c=>`<button type="button" class="chip${pickedCat===c.id?' on':''}" data-c="${esc(c.id)}"><i class="dot" style="background:${c.color}"></i>${esc(c.name)}</button>`).join('');
@@ -552,6 +608,7 @@ function renderCatPick(){
 }
 function openExpense(id){
   editingId = id || null;
+  showCal(false);
   const x = id ? expenses[id] : null;
   $('expTitle').textContent = x ? 'Edit expense' : 'Add expense';
   pickedCat = x ? x.cat : (catFilter!=='all' ? catFilter : (settings.categories[0]||{}).id);
@@ -727,7 +784,8 @@ let rec = null, talking = false, heardText = '';
 const KEYWORDS = {
   classes:['class','classes','lesson','lessons','co-op','coop','tuition','course','registration','tutor','tutoring'],
   materials:['book','books','workbook','curriculum','supplies','supply','kit','material','materials','notebook','pencils','paper','art supplies'],
-  trips:['trip','field trip','museum','zoo','aquarium','park','tickets','ticket','admission','farm','gas','parking','tolls','toll']
+  trips:['trip','field trip','museum','zoo','aquarium','park','tickets','ticket','admission','farm','gas','parking','tolls','toll'],
+  other:['pizza','pizzas','miscellaneous','misc','snack','snacks','lunch','dinner','food','drinks','ice cream','donuts','restaurant','party','gift','gifts']
 };
 const wordRe = w => new RegExp('\\b'+w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\b','i');
 
@@ -830,10 +888,11 @@ $('micBtn').onclick = ()=>{ openExpense(); startTalk(); };
 const TESS = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 const RECEIPT_WORDS = {
   classes:['class','classes','lesson','lessons','co-op','coop','tuition','registration','tutor','tutoring','enrollment','semester','session','outschool','instructor'],
-  materials:['book','books','workbook','textbook','curriculum','supplies','notebook','notebooks','pencil','pencils','crayons','markers','flashcards','paperback','hardcover','glue','teacher','grade','math','phonics','reader','microscope'],
-  trips:['field trip','museum','zoo','aquarium','admission','ticket','tickets','science center','botanical','planetarium','farm','parking','toll','general admission']
+  materials:['book','books','workbook','textbook','flash cards','scissors','construction paper','poster','glue sticks','science kit','ruler','binder','folders','folder','planner','puzzle','globe','paint','history','spelling','grammar','reading','curriculum','supplies','notebook','notebooks','pencil','pencils','crayons','markers','flashcards','paperback','hardcover','glue','teacher','grade','math','phonics','reader','microscope'],
+  trips:['field trip','museum','zoo','aquarium','admission','ticket','tickets','science center','botanical','planetarium','farm','parking','toll','general admission'],
+  other:['pizza','pizzeria','restaurant','pepperoni','grill','cafe','bakery','deli','burger','fries','soda','donuts','ice cream','server','dine in','takeout','gratuity','delivery fee']
 };
-const VENDORS = ['Amazon','Walmart','Target','eBay','Etsy','Barnes & Noble','Rainbow Resource','Christianbook','Michaels','Staples','Costco','Scholastic','Outschool','Liberty Science Center','Teachers Pay Teachers','Thriftbooks','Dollar Tree','Five Below','Best Buy','Hobby Lobby','Lakeshore Learning','Timberdoodle'];
+const VENDORS = ['Amazon','Walmart','Target','eBay','Etsy','Barnes & Noble','Rainbow Resource','Christianbook','Michaels','Staples','Costco','Scholastic','Outschool','Liberty Science Center','Teachers Pay Teachers','Thriftbooks','Dollar Tree','Five Below','Best Buy','Hobby Lobby','Lakeshore Learning','Timberdoodle','Turtle Back Zoo','Bronx Zoo','American Museum of Natural History','Memoria Press','Aquinas Learning','Classical Conversations','Office Depot','Dollar General','Marshalls','ShopRite','CVS','Walgreens','Temu','Shein','Mardel','Learning Resources Store','Usborne','Blick','Eventbrite','IXL','Beast Academy','Discount School Supply'];
 const RCPT_MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
 let ocrWorker=null, reading=false, rcptQueue=[], heldNote='', lastReceiptId=null, waiting=null;
 
@@ -915,37 +974,62 @@ function findDate(text, any){
   hits.sort((a,b)=>b.w-a.w);
   return hits.length && (any||hits[0].w>-1) ? hits[0] : null;
 }
+const MONEY = /(-\s?)?(?:[$S]\s?)?(\d{1,3}(?:,\d{3})+|\d{1,5})\s?[.,]\s?(\d{2})(?![\d%])/g;
+const fixDigits = s => s.replace(/(?<=[\d.,$])[OoQD](?=[\d.,]|\b)|(?<![A-Za-z])[Oo](?=[.,]\d)/g,'0').replace(/(?<=[\d.,$])[lI|](?=[\d.,]|\b)/g,'1').replace(/(?<=\d[.,]\d?)S(?=\d|\b)/g,'5').replace(/(?<=\d[.,]\d?)B(?=\d|\b)/g,'8');
 function moneyIn(line){
-  const out=[], r=/(-\s?)?[$S]?\s?(\d{1,3}(?:,\d{3})+|\d{1,5})[.,]\s?(\d{2})(?![\d%])/g; let m;
-  while(m=r.exec(line)) if(!m[1]) out.push(parseFloat(m[2].replace(/,/g,'')+'.'+m[3]));
+  const out=[]; let m; const s=fixDigits(line); MONEY.lastIndex=0;
+  while(m=MONEY.exec(s)) if(!m[1]) out.push(parseFloat(m[2].replace(/,/g,'')+'.'+m[3]));
   return out;
 }
+// "$52 18" (small raised cents) or "$45"
+function looseMoney(line){
+  const s=fixDigits(line); let m=s.match(/\$\s?(\d{1,4})\s(\d{2})\b/); if(m) return [parseFloat(m[1]+'.'+m[2])];
+  m=s.match(/\$\s?(\d{1,6})\b(?![.,]?\d)/); if(!m) return [];
+  return [m[1].length>3 ? parseFloat(m[1])/100 : parseFloat(m[1])];   // $5218 is $52 with small raised 18
+}
+const near=(a,b)=>{ if(Math.abs(a.length-b.length)>1) return false; let i=0; while(i<a.length&&a[i]===b[i]) i++; const x=a.slice(i),y=b.slice(i); return x.slice(1)===y.slice(1)||x.slice(1)===y||x===y.slice(1); };
 function parseReceipt(text){
-  const out={}, lines=text.split('\n').map(l=>l.trim()).filter(Boolean);
-  // total: the clearest label wins
-  const bad=/sub\s*-?\s*total|before tax|total (?:tax|savings?|saved|items?|discount|qty|points)|refund|you saved|tax total|items? total/i;
-  const labels=[/grand\s*total/i,/order\s*total/i,/(?:total|amount)\s*(?:paid|charged)|(?:you|payment)\s*(?:paid|total)/i,/\btotal\b/i,/\b(?:amount|balance)\b(?!.*\bdue\b.*\b0\.00)/i];
-  for(const lab of labels){
-    for(let i=lines.length-1;i>=0 && out.amount==null;i--){
-      if(!lab.test(lines[i]) || bad.test(lines[i])) continue;
-      let a=moneyIn(lines[i]);
-      if(!a.length && lines[i+1] && !/[a-z]{3}/i.test(lines[i+1])) a=moneyIn(lines[i+1]);
-      if(a.length && a[a.length-1]>0){ out.amount=a[a.length-1]; out.sure=true; }
+  const out={rank:0}, lines=text.split('\n').map(l=>l.trim()).filter(Boolean);
+  // words like "T0TAL" or "Tota1" still count
+  const lab=lines.map(l=>l.replace(/\b[TI7][O0o][TI7t][AaR4][Ll1I|]\b/g,'TOTAL').replace(/\bt[o0]t[a@][l1I|]\b/ig,'total').replace(/\bsu[b68h][- ]?t[o0]t[a@][l1I|]\b/ig,'subtotal'));
+  const bad=/sub\s*-?\s*total|before tax|\bitem\(?s?\)?\s*(?:total|sub)|total\s*(?:tax|savings?|saved|items?\b|discount|qty|points|number)|refund|you saved|tax total|# ?items|no\.? of items|gift card balance|rewards?\b/i;
+  const labels=[/grand\s*total/i,/order\s*total/i,/(?:total|amount)\s*(?:paid|charged|due)|(?:you|payment)\s*(?:paid|total)|total\s*(?:for this order|cost|price|purchase|sale)/i,/(?:^|[^a-z])total(?![a-z])/i,/\b(?:amount|balance|charged|paid|importe|pago)\b(?!.*\b0\.00)/i];
+  labels.some((re,n)=>{
+    for(let i=lab.length-1;i>=0;i--){
+      if(!re.test(lab[i]) || bad.test(lab[i])) continue;
+      let a=moneyIn(lab[i]), loose=false; if(!a.length){ a=looseMoney(lab[i]); loose=true; }
+      for(let j=1;j<=2 && !a.length && lab[i+j];j++){ if((lab[i+j].match(/[a-z]{3,}/ig)||[]).length>0) break; a=moneyIn(lab[i+j]); loose=!a.length; if(loose) a=looseMoney(lab[i+j]); }
+      const v=a[a.length-1]; if(v>0){ out.amount=v; out.rank=n<4&&!loose?2:1; return true; }
     }
-    if(out.amount!=null) break;
+    return false;
+  });
+  // does the math on the receipt work out?
+  if(out.amount!=null){
+    const get=re=>lab.filter(l=>re.test(l)).map(l=>moneyIn(l).pop()).filter(v=>v!=null);
+    const sub=get(/subtotal|sub\s*-?\s*total|before tax/i), up=get(/\btax(?:es)?\b(?!.*before)|%|shipping|handling|\btip\b|\bfees?\b|service/i).slice(0,5).filter(v=>v>0), down=get(/discount|coupon|saving|promo|free shipping/i).slice(0,3).filter(v=>v>0);
+    const eq=(a,b)=>Math.abs(a-b)<.006, ex=up.map(v=>[v,1]).concat(down.map(v=>[v,-1]));
+    sub.forEach(s=>{ for(let m=1;m<(1<<ex.length);m++){ let t=s; ex.forEach((e,i)=>{ if(m>>i&1) t+=e[0]*e[1]; }); if(eq(t,out.amount)) out.proved=true; } });
+    // the card line repeats the total
+    if(get(/visa|master\s?card|amex|discover|debit|credit|tend\b|paypal|apple pay|\bcard\b/i).some(v=>eq(v,out.amount))) out.proved=true;
+    if(sub.length && !out.proved && (out.amount>Math.max(...sub)*1.6+15 || out.amount<Math.max(...sub)*.3)) out.rank=1;
+  } else {
+    let a=lab.filter(l=>!bad.test(l)&&!/buy it again|recommend|you may|sponsored/i.test(l)).flatMap(moneyIn); if(!a.length) a=lab.flatMap(looseMoney);
+    if(a.length) out.amount=Math.max(...a);
   }
-  const subLine=lines.find(l=>/sub\s*-?\s*total/i.test(l)), sub=subLine && moneyIn(subLine).pop();
-  if(sub && out.amount && out.amount>sub*1.6+15) out.sure=false;           // a "$" can be misread as a digit
-  if(out.amount==null){ const a=lines.filter(l=>!bad.test(l)).flatMap(moneyIn); if(a.length){ out.amount=Math.max(...a); out.sure=false; } }
-  const d=findDate(text); if(d) out.date=d.date;
-  // vendor: ones used before, then common stores, then the first real line
-  const flat=text.toLowerCase().replace(/[^a-z0-9&]+/g,' ');
-  const has=n=>{ const k=n.toLowerCase().replace(/[^a-z0-9&]+/g,' ').trim(); return k.length>2 && (' '+flat+' ').includes(' '+k+' '); };
+  const d=findDate(text.split('\n').map(l=>l.replace(/(?<=\d)[Oo](?=[\d\/])|(?<=[\/\d])[Oo](?=\d)/g,'0').replace(/(\d)\s?\/\s?(\d)/g,'$1/$2')).join('\n')); if(d) out.date=d.date;
+  // vendor: ones used before, then common stores, then the first line that looks like a name
+  const flat=' '+text.toLowerCase().replace(/\b[a-z]+0+[a-z]*\b/g,w=>w.replace(/0/g,'o')).replace(/0(?=[a-z])/g,'o').replace(/(?<=[a-z])1|1(?=[a-z]{2})/g,'l').replace(/[^a-z0-9&]+/g,' ')+' ', toks=flat.trim().split(' ');
+  const has=(n,loose)=>{ const k=n.toLowerCase().replace(/[^a-z0-9&]+/g,' ').trim(); if(k.length<3) return false; if(flat.includes(' '+k+' ')) return true;
+    if(!loose || k.length<6) return false; const p=k.split(' '); return toks.some((_,i)=>p.every((w,j)=>toks[i+j]&&(w===toks[i+j]||(w.length>3&&near(w,toks[i+j]))))); };
   const past=[...new Set(Object.values(expenses).map(x=>(x.vendor||'').trim()).filter(Boolean))].sort((a,b)=>b.length-a.length);
-  out.vendor=past.find(has) || VENDORS.find(has) || (/amazon/i.test(text)?'Amazon':'');
+  const head=lines.slice(0,8).join(' ').toLowerCase();
+  const pick=list=>{ const f=list.filter(n=>has(n)); return f.find(n=>head.includes(n.toLowerCase()))||f[0]||list.find(n=>has(n,true)); };
+  out.vendor=pick(past)||pick(VENDORS)||(/amaz[o0]n|amzn|\border number\D{0,6}1\d\d-\d{7}-\d{7}/i.test(text)?'Amazon':'');
+  out.vendorKnown=!!out.vendor;
   if(!out.vendor){
-    const l=lines.slice(0,6).find(l=>(l.match(/[a-z]/ig)||[]).length>=4 && (l.match(/[a-z]/ig)||[]).length>l.length*.6 && !/receipt|invoice|order|thank|welcome|total|date|details|\bback\b/i.test(l));
-    if(l){ const c=l.replace(/[^\w\s&'.-]/g,'').trim().slice(0,40); out.vendor=c===c.toUpperCase()?c.toLowerCase().replace(/(^|\s)\w/g,x=>x.toUpperCase()):c; }
+    const l=lines.slice(0,8).find(l=>{ const n=(l.match(/[a-z]/ig)||[]).length; return n>=4 && n>l.length*.68 && (l.match(/[a-z]{3,}/ig)||[]).length && !moneyIn(l).length
+      && !/receipt|invoice|\border|thank|welcome|total|\bdate|details|summary|^\W*(?:go )?back\b(?! \w+ \w)|arriv|deliver|^hi\b|hello|customer|copy|store\b|search|purchase|\bcart\b/i.test(l) && !/^\W*\d+\s+\w/.test(l) && !/\b(?:ave|avenue|street|road|blvd|highway|hwy|suite)\b/i.test(l) && !/\b(?:NJ|NY|PA|CT)\b/.test(l); });
+    if(l){ const c=l.replace(/[^\w\s&'.-]/g,'').replace(/^[\W_]+|[\W_]+$/g,'').replace(/\s+/g,' ').trim().slice(0,40); out.vendor=c===c.toUpperCase()?c.toLowerCase().replace(/(^|\s)\w/g,x=>x.toUpperCase()):c; }
   }
   const kids=settings.kids.filter(k=>wordRe(k).test(text)); if(kids.length===1) out.kid=kids[0];
   out.card=(settings.cards||[]).find(c=>{ const l4=(c.match(/\b\d{4}\b/)||[])[0]; return has(c) || (l4 && new RegExp('(?:ending|\\*|x|\\.)\\D{0,6}'+l4+'\\b','i').test(text)); });
@@ -961,46 +1045,141 @@ function parseReceipt(text){
   if(rank.length && rank[0][1]>0 && (!rank[1] || rank[0][1]>rank[1][1])) out.cat=rank[0][0];
   // item: the most expensive line on it
   let best=0;
-  lines.forEach(l=>{
-    if(/total|\btax\b|shipping|handling|visa|mastercard|amex|card|change|cash|balance|discount|coupon|saving|refund|amount|payment/i.test(l)) return;
+  lines.forEach((l,at)=>{
+    if(/buy it again|discover|debit|credit|transaction|\bdue\b|\bpaid\b|tend\b|%|total|\btax(?:es)?\b|shipping|handling|visa|mastercard|amex|card|change|cash|balance|discount|coupon|saving|refund|amount|payment/i.test(l)) return;
     const a=moneyIn(l); if(!a.length) return;
-    const n=l.replace(/[$S]?\s?\d[\d,]*[.,]\s?\d{2}.*$/,'').replace(/[^\w\s&',:-]/g,' ').replace(/^\s*\d+\s*x?\s+/i,'').replace(/\s+/g,' ').trim().slice(0,60);
+    let n=l.replace(/[$S]?\s?\d[\d,]*[.,]\s?\d{2}.*$/,'').replace(/[^\w\s&',:-]/g,' ').replace(/^\s*\d+\s*x?\s+/i,'').replace(/\s+/g,' ').trim().slice(0,60);
+    if(!/[a-z]{3}/i.test(n)){ n=''; for(let j=1;j<=3 && lines[at-j] && !moneyIn(lines[at-j]).length && !/order|transaction|arriv|deliver|date|\d{4}|summary|qty|sold by|return/i.test(lines[at-j]);j++) n=lines[at-j]+' '+n; n=n.replace(/[^\w\s&',:-]/g,' ').replace(/\s+/g,' ').trim().slice(0,60); }
     if((n.match(/[a-z]{3,}/ig)||[]).length>=1 && a[a.length-1]>best){ best=a[a.length-1]; out.item=n; }
   });
   return out;
 }
 
-/* reading the picture */
+/* reading the picture: clean it up, read it a few ways, keep the answer they agree on */
 function loadTess(){
   return window.Tesseract ? Promise.resolve() : new Promise((ok,no)=>{ const s=document.createElement('script'); s.src=TESS; s.onload=ok; s.onerror=()=>{ s.remove(); no(new Error('net')); }; document.head.appendChild(s); });
 }
-async function toCanvas(file){
+async function loadPic(file){
   const url=URL.createObjectURL(file);
-  try{
-    const img=await new Promise((ok,no)=>{ const i=new Image(); i.onload=()=>ok(i); i.onerror=()=>no(new Error('image')); i.src=url; });
-    const w=img.naturalWidth, h=img.naturalHeight;
-    const k=Math.min(w<1000?2:(w<1600?1.5:1), Math.sqrt(9e6/(w*h)));
-    const c=document.createElement('canvas'); c.width=Math.round(w*k); c.height=Math.round(h*k);
-    const g=c.getContext('2d',{willReadFrequently:true}); g.fillStyle='#fff'; g.fillRect(0,0,c.width,c.height); g.drawImage(img,0,0,c.width,c.height);
-    const d=g.getImageData(0,0,c.width,c.height), p=d.data; let sum=0;
-    for(let i=0;i<p.length;i+=4){ const v=(p[i]*77+p[i+1]*150+p[i+2]*29)>>8; p[i]=p[i+1]=p[i+2]=v; sum+=v; }
-    if(sum/(p.length/4)<110) for(let i=0;i<p.length;i+=4){ p[i]=p[i+1]=p[i+2]=255-p[i]; }   // dark mode screenshots
-    g.putImageData(d,0,0);
-    return c;
-  } finally { URL.revokeObjectURL(url); }
+  try{ return await new Promise((ok,no)=>{ const i=new Image(); i.onload=()=>ok(i); i.onerror=()=>no(new Error('image')); i.src=url; }); }
+  finally{ setTimeout(()=>URL.revokeObjectURL(url),5000); }
+}
+function drawPic(src,sw,sh,k,box,ang){
+  const b=box||[0,0,sw,sh], c=document.createElement('canvas');
+  c.width=Math.max(1,Math.round((b[2]-b[0])*k)); c.height=Math.max(1,Math.round((b[3]-b[1])*k));
+  const g=c.getContext('2d',{willReadFrequently:true}); g.fillStyle='#fff'; g.fillRect(0,0,c.width,c.height); g.imageSmoothingQuality='high';
+  g.translate(c.width/2,c.height/2); if(ang) g.rotate(ang*Math.PI/180);
+  g.drawImage(src,b[0],b[1],b[2]-b[0],b[3]-b[1],-c.width/2,-c.height/2,c.width,c.height);
+  return c;
+}
+function grayOf(c){
+  const p=c.getContext('2d').getImageData(0,0,c.width,c.height).data, a=new Uint8ClampedArray(c.width*c.height);
+  for(let i=0,j=0;j<a.length;i+=4,j++) a[j]=(p[i]*77+p[i+1]*150+p[i+2]*29)>>8;
+  return a;
+}
+function putGray(c,a){
+  const g=c.getContext('2d'), d=g.createImageData(c.width,c.height), p=d.data;
+  for(let i=0,j=0;j<a.length;i+=4,j++){ p[i]=p[i+1]=p[i+2]=a[j]; p[i+3]=255; }
+  g.setTransform(1,0,0,1,0,0); g.putImageData(d,0,0); return c;
+}
+// average brightness around every spot, so shadows can be divided out
+function around(a,w,h,r){
+  const I=new Float64Array((w+1)*(h+1)), o=new Float32Array(w*h);
+  for(let y=0;y<h;y++){ let s=0; for(let x=0;x<w;x++){ s+=a[y*w+x]; I[(y+1)*(w+1)+x+1]=I[y*(w+1)+x+1]+s; } }
+  for(let y=0;y<h;y++){ const y0=Math.max(0,y-r), y1=Math.min(h,y+r+1); for(let x=0;x<w;x++){ const x0=Math.max(0,x-r), x1=Math.min(w,x+r+1);
+    o[y*w+x]=(I[y1*(w+1)+x1]-I[y0*(w+1)+x1]-I[y1*(w+1)+x0]+I[y0*(w+1)+x0])/((y1-y0)*(x1-x0)); } }
+  return o;
+}
+function evenLight(a,w,h){
+  const m=around(a,w,h,Math.max(12,Math.round(Math.min(w,h)/28))), o=new Uint8ClampedArray(a.length);
+  for(let i=0;i<a.length;i++){ const r=a[i]/Math.max(m[i],8); o[i]=(r-.55)/.4*255; }
+  return o;
+}
+function isScreenshot(a){
+  const n=new Uint32Array(256); for(let i=0;i<a.length;i+=3) n[a[i]]++;
+  let top=0; for(let i=1;i<255;i++) top=Math.max(top,n[i-1]+n[i]+n[i+1]); top=Math.max(top,n[254]+n[255]);
+  return top/(a.length/3)>.42;
+}
+// the paper inside a photo
+function paperBox(a,w,h){
+  const n=new Uint32Array(256); a.forEach(v=>n[v]++);
+  let sum=0,sB=0,wB=0,best=-1,t=128; for(let i=0;i<256;i++) sum+=i*n[i];
+  for(let i=0;i<256;i++){ wB+=n[i]; const wF=a.length-wB; if(!wB||!wF) continue; sB+=i*n[i]; const d=sB/wB-(sum-sB)/wF, v=wB*wF*d*d; if(v>best){ best=v; t=i; } }
+  // biggest bright patch
+  const seen=new Uint8Array(a.length); let win=null;
+  for(let s=0;s<a.length;s++){
+    if(seen[s]||a[s]<=t) continue; const q=[s]; seen[s]=1; let x0=w,y0=h,x1=0,y1=0,c=0;
+    while(q.length){ const i=q.pop(), x=i%w, y=(i/w)|0; c++; if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y;
+      if(x&&!seen[i-1]&&a[i-1]>t){seen[i-1]=1;q.push(i-1);} if(x<w-1&&!seen[i+1]&&a[i+1]>t){seen[i+1]=1;q.push(i+1);} if(y&&!seen[i-w]&&a[i-w]>t){seen[i-w]=1;q.push(i-w);} if(y<h-1&&!seen[i+w]&&a[i+w]>t){seen[i+w]=1;q.push(i+w);} }
+    if(!win||c>win.c) win={c,x0,y0,x1,y1};
+  }
+  if(!win) return null;
+  const bw=(win.x1-win.x0+1)/w, bh=(win.y1-win.y0+1)/h;
+  if(bw<.2||bh<.2||bw*bh>.95||win.c/((win.x1-win.x0+1)*(win.y1-win.y0+1))<.45) return null;
+  return [Math.max(0,win.x0/w-.02),Math.max(0,win.y0/h-.02),Math.min(1,(win.x1+1)/w+.02),Math.min(1,(win.y1+1)/h+.02)];
+}
+// how tilted the lines of text are
+function tilt(a,w,h){
+  const m=around(a,w,h,12), pts=[]; const mx=w*.12, my=h*.05;
+  for(let y=my|0;y<h-my;y++) for(let x=mx|0;x<w-mx;x++) if(a[y*w+x]<m[y*w+x]*.8) pts.push(x,y);
+  if(pts.length<400) return 0;
+  const score=d=>{ const t=Math.tan(d*Math.PI/180), H=new Float32Array(h+w); for(let i=0;i<pts.length;i+=2) H[Math.max(0,Math.min(h+w-1,Math.round(pts[i+1]-pts[i]*t+w/2)))]++; let s=0; for(let i=1;i<H.length;i++){ const e=H[i]-H[i-1]; s+=e*e; } return s; };
+  let b=0,bs=score(0)*1.04; for(let d=-14;d<=14;d+=1){ const s=score(d); if(s>bs){ bs=s; b=d; } }
+  const c=b; for(let d=c-.8;d<=c+.8;d+=.2){ const s=score(d); if(s>bs){ bs=s; b=d; } }
+  return b;
+}
+// put words that sit on the same line back together, even across a wide gap
+function linesFrom(words){
+  const ws=(words||[]).filter(w=>w.text.trim() && w.confidence>12).map(w=>({t:w.text.trim(),x:w.bbox.x0,y:(w.bbox.y0+w.bbox.y1)/2,h:w.bbox.y1-w.bbox.y0}));
+  ws.sort((a,b)=>a.y-b.y); const L=[];
+  ws.forEach(w=>{ const l=L.slice(-6).reverse().find(l=>Math.abs(l.y-w.y)<Math.max(5,Math.min(l.h,w.h)*.55)); if(l){ l.w.push(w); l.y+=(w.y-l.y)/l.w.length; l.h=Math.max(l.h,Math.min(w.h,l.h*1.5)); } else L.push({y:w.y,h:w.h,w:[w]}); });
+  return L.map(l=>l.w.sort((a,b)=>a.x-b.x).map(w=>w.t).join(' ')).join('\n');
+}
+async function readPass(canvas,psm){
+  await ocrWorker.setParameters({tessedit_pageseg_mode:psm,user_defined_dpi:'300'});
+  const d=(await ocrWorker.recognize(canvas)).data, one=parseReceipt(d.text), two=parseReceipt(linesFrom(d.words));
+  const best=(two.rank>one.rank || (one.amount==null && two.amount!=null)) ? two : one, other=best===one?two:one;
+  Object.keys(other).forEach(k=>{ if(best[k]==null||best[k]==='') best[k]=other[k]; });
+  best.conf=d.confidence||0;
+  return best;
 }
 async function readReceipt(file){
-  const canvas=await toCanvas(file);
+  const img=await loadPic(file), W=img.naturalWidth, H=img.naturalHeight;
   await loadTess();
   if(!ocrWorker) ocrWorker=await Tesseract.createWorker('eng');
-  await ocrWorker.setParameters({tessedit_pageseg_mode:'6'});
-  let r=parseReceipt((await ocrWorker.recognize(canvas)).data.text);
-  if(!r.sure){
-    await ocrWorker.setParameters({tessedit_pageseg_mode:'3'});
-    const again=parseReceipt((await ocrWorker.recognize(canvas)).data.text);
-    if(again.sure || r.amount==null) r={...r,...Object.fromEntries(Object.entries(again).filter(([,v])=>v))};
+  const sk=Math.min(1,700/Math.max(W,H)), small=drawPic(img,W,H,sk), sg=grayOf(small), shot=isScreenshot(sg);
+  let box=null, ang=0;
+  if(!shot){
+    const f=paperBox(sg,small.width,small.height); if(f) box=[f[0]*W,f[1]*H,f[2]*W,f[3]*H].map(Math.round);
+    const b=box||[0,0,W,H], tk=Math.min(1,900/Math.max(b[2]-b[0],b[3]-b[1])), tc=drawPic(img,W,H,tk,box); ang=tilt(grayOf(tc),tc.width,tc.height);
   }
-  return r;
+  const b=box||[0,0,W,H], bw=b[2]-b[0], bh=b[3]-b[1];
+  const make=(target,clean,flip)=>{
+    const k=Math.min(3,Math.max(target/bw,.3),Math.sqrt(9e6/(bw*bh))), c=drawPic(img,W,H,k,box,-ang); let a=grayOf(c);
+    if(flip) a=a.map(v=>255-v);
+    if(clean) a=evenLight(a,c.width,c.height);
+    return putGray(c,a);
+  };
+  let sum=0; for(let i=0;i<sg.length;i++) sum+=sg[i]; const dark=shot && sum/sg.length<110;
+  const wide=bw>bh*1.15, base=wide?Math.max(bw,Math.min(bw*2,2200)):Math.max(1100,Math.min(bw*(bw<1000?2:1),1500));
+  const plan = shot
+    ? [[base,false,dark,'6'],[base,false,dark,'3'],[base*1.4,true,dark,'11'],[base,true,!dark,'6']]
+    : [[1300,true,false,'6'],[1300,false,false,'4'],[1000,true,false,'4'],[1700,true,false,'11'],[850,true,false,'6']];
+  const got=[];
+  for(const [t,clean,flip,psm] of plan){
+    const r=await readPass(make(t,clean,flip),psm); got.push(r);
+    if(got.length<2 && !r.date) continue;
+    if(r.proved || (r.rank>=2 && got.some(o=>o!==r && o.amount===r.amount && o.rank>=2))) break;
+  }
+  // vote
+  const out={}, tally=(k,wt)=>{ const m=new Map(); got.forEach(r=>{ if(r[k]!=null&&r[k]!=='') m.set(r[k],(m.get(r[k])||0)+wt(r)); }); return [...m].sort((a,b)=>b[1]-a[1]); };
+  const am=tally('amount',r=>r.proved?6:(r.rank>=2?2:.4)); if(am.length) out.amount=am[0][0];
+  out.sure=am.length>0 && am[0][1]>=4 && (!am[1] || am[0][1]>am[1][1]*1.4);
+  ['date','cat','kid','card'].forEach(k=>{ const v=tally(k,r=>1+r.conf/100); if(v.length) out[k]=v[0][0]; });
+  const known=got.find(r=>r.vendorKnown), clear=got.slice().sort((a,b)=>b.conf-a.conf);
+  out.vendor=known?known.vendor:((clear.find(r=>r.vendor)||{}).vendor||'');
+  out.item=(clear.find(r=>r.item)||{}).item||'';
+  return out;
 }
 
 /* putting it in the ledger */
