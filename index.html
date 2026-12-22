@@ -18,6 +18,7 @@
 
 <!-- Firebase (only used once FIREBASE_CONFIG below is filled in) -->
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 
 <style>
@@ -111,6 +112,36 @@ h1 .flower{color:var(--rose);font-weight:500}
 .linkbtn{background:none;border:none;color:var(--rose-dark);font-weight:700;text-decoration:underline;padding:8px 0}
 .foot{text-align:center;margin-top:28px}
 
+/* Receipt drop + chat */
+.drop{background:var(--white);border:1.5px solid var(--line);border-radius:28px;padding:14px;margin:0 0 20px}
+.dropzone{width:100%;border:2px dashed var(--rose);background:var(--blush);border-radius:18px;padding:18px 12px;text-align:center;display:block}
+.dropzone b{display:block;font-size:1.05rem;color:var(--rose-dark)}
+.dropzone span{font-size:.85rem;color:var(--soft)}
+.dragging .dropzone{background:var(--petal);border-style:solid}
+.chatlog{display:flex;flex-direction:column;gap:8px;max-height:320px;overflow-y:auto}
+.chatlog:not(:empty){margin-top:12px}
+.msg{max-width:88%;border-radius:16px;padding:9px 13px;font-size:.93rem;background:var(--blush);align-self:flex-start;overflow-wrap:anywhere}
+.msg.me{align-self:flex-end;background:var(--berry);color:var(--white)}
+.msg img{display:block;max-width:90px;max-height:110px;border-radius:8px}
+.msg .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.msg .acts button{border:1.5px solid var(--petal);background:var(--white);border-radius:999px;padding:7px 13px;font-weight:700;font-size:.88rem;display:inline-flex;align-items:center;gap:6px}
+.chatrow{display:flex;gap:8px;margin-top:10px}
+.chatrow input{flex:1;min-width:0;border:1.5px solid var(--line);background:var(--white);border-radius:999px;padding:11px 15px}
+.chatrow button{border:none;background:var(--rose);color:var(--white);border-radius:999px;padding:0 18px;font-weight:800}
+
+/* Sign in */
+.login{display:none;max-width:400px;margin:0 auto;padding:12vh 20px 40px}
+.locked .login{display:block}
+.locked .wrap,.locked .fab,.locked .micfab{display:none}
+.login h1{margin-bottom:18px}
+.login form{background:var(--white);border:1.5px solid var(--line);border-radius:28px;padding:12px 18px 18px}
+.login .btn{width:100%;margin-top:18px}
+.login .btn:disabled{opacity:.6}
+.login .err{color:#B3261E;font-weight:700;font-size:.9rem;margin:12px 0 0}
+.login .err:empty{display:none}
+.login .linkbtn{display:block;margin:10px auto 0}
+.login.wait form{visibility:hidden}
+
 /* Sheets */
 .sheet-bg{position:fixed;inset:0;background:rgba(70,54,74,.35);display:none;align-items:flex-end;justify-content:center;z-index:10}
 .sheet-bg.open{display:flex}
@@ -147,7 +178,19 @@ textarea.field{min-height:70px;resize:vertical}
 @media (min-width:700px){.sheet-bg{align-items:center}.sheet{border-radius:28px}}
 </style>
 </head>
-<body>
+<body class="locked">
+<main class="login wait" id="login">
+  <h1>Hamilton Academy Talky Pad</h1>
+  <form id="loginForm">
+    <label for="lEmail">Email</label>
+    <input class="field" id="lEmail" type="email" autocomplete="username" autocapitalize="none" required>
+    <label for="lPass">Password</label>
+    <input class="field" id="lPass" type="password" autocomplete="current-password" required>
+    <p class="err" id="lErr" role="alert"></p>
+    <button class="btn pri" id="lBtn" type="submit">Sign in</button>
+    <button class="linkbtn" id="lForgot" type="button">Forgot password?</button>
+  </form>
+</main>
 <div class="wrap">
   <header>
     <div>
@@ -156,6 +199,13 @@ textarea.field{min-height:70px;resize:vertical}
     <button class="iconbtn" id="settingsBtn" aria-label="Edit app settings and categories">⚙︎</button>
   </header>
   <div class="status" id="status"></div>
+
+  <section class="drop" id="drop" aria-label="Add a receipt">
+    <button type="button" class="dropzone" id="dropzone"><b id="dropMain">Drop a receipt here</b><span id="dropSub">or click to choose a screenshot</span></button>
+    <input type="file" id="rcptFile" accept="image/*" multiple hidden>
+    <div class="chatlog" id="chatlog" aria-live="polite"></div>
+    <form class="chatrow" id="chatForm"><input id="chatIn" autocomplete="off" placeholder="Where does it go? Trips, for Piper…" aria-label="Describe where the receipt goes"><button type="submit">Send</button></form>
+  </section>
 
   <div class="yearrow">
     <button id="prevYear" aria-label="Previous year">‹</button>
@@ -239,6 +289,7 @@ textarea.field{min-height:70px;resize:vertical}
       <button class="btn" id="setCancel">Cancel</button>
       <button class="btn pri" id="setSave">Save changes</button>
     </div>
+    <div class="foot" id="outWrap" style="display:none"><button class="linkbtn" id="signOut">Sign out on this device</button></div>
   </div>
 </div>
 
@@ -340,28 +391,68 @@ function saveSettings(){
   render();
 }
 
+/* ---------- Sign in ---------- */
+let cloudOff = [];
+function stopCloud(){
+  cloudOff.forEach(f=>f()); cloudOff=[];
+  expenses={}; settings=JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+  rcptQueue.length=0; waiting=null; lastReceiptId=null; heldNote=''; $('chatlog').innerHTML='';
+  document.querySelectorAll('.sheet-bg').forEach(b=>b.classList.remove('open'));
+  render();
+}
+function listenCloud(){
+  const bad = e=>{ $('status').className='status warn'; $('status').textContent = e && e.code==='permission-denied'
+    ? "This account can't open these expenses. Check the User UID in the Firebase rules." : 'Cloud not connected. Check your internet.'; };
+  $('status').textContent='Connecting…'; $('status').className='status';
+  cloudOff.push(db.collection('settings').doc('main').onSnapshot(doc=>{
+    if(doc.exists){ settings=doc.data(); if(upgradeSettings()) db.collection('settings').doc('main').set(settings); render(); }
+    else if(!doc.metadata.fromCache) db.collection('settings').doc('main').set(settings);
+  }, bad));
+  cloudOff.push(db.collection('expenses').onSnapshot(snap=>{
+    expenses={}; snap.forEach(d=>{ expenses[d.id]=d.data(); });
+    $('status').textContent='☁︎ Cloud connected'; $('status').className='status';
+    render();
+  }, bad));
+}
+function loginError(e){
+  const c=(e&&e.code)||'';
+  if(/network/.test(c)) return 'No internet. Check your connection and try again.';
+  if(/too-many/.test(c)) return 'Too many tries. Wait a few minutes and try again.';
+  if(/not-allowed|configuration-not-found/.test(c)) return 'Email sign-in is not turned on in Firebase yet.';
+  if(/invalid-email/.test(c)) return 'That email does not look right.';
+  return 'That email or password is not right.';
+}
+$('loginForm').onsubmit = async e=>{
+  e.preventDefault(); $('lErr').textContent=''; $('lBtn').disabled=true; $('lBtn').textContent='Signing in…';
+  try{ await firebase.auth().signInWithEmailAndPassword($('lEmail').value.trim(), $('lPass').value); $('lPass').value=''; }
+  catch(err){ $('lErr').textContent=loginError(err); }
+  $('lBtn').disabled=false; $('lBtn').textContent='Sign in';
+};
+$('lForgot').onclick = async ()=>{
+  const m=$('lEmail').value.trim(); if(!m){ $('lErr').textContent='Type your email first, then tap Forgot password.'; $('lEmail').focus(); return; }
+  try{ await firebase.auth().sendPasswordResetEmail(m); $('lErr').textContent=''; toast('Check your email'); }
+  catch(err){ $('lErr').textContent = /user-not-found/.test(err.code||'') ? 'No account with that email.' : loginError(err); }
+};
+$('signOut').onclick = ()=>firebase.auth().signOut();
+
 function start(){
   if(FIREBASE_CONFIG && window.firebase){
     try{
       firebase.initializeApp(FIREBASE_CONFIG);
       db = firebase.firestore();
-      $('status').textContent='Connecting…';
-      db.collection('settings').doc('main').onSnapshot(doc=>{
-        if(doc.exists){ settings=doc.data(); if(upgradeSettings()) db.collection('settings').doc('main').set(settings); render(); }
-        else db.collection('settings').doc('main').set(settings);
+      $('outWrap').style.display='block';
+      firebase.auth().onAuthStateChanged(user=>{
+        stopCloud(); $('login').classList.remove('wait');
+        document.body.classList.toggle('locked',!user);
+        if(user) listenCloud();
       });
-      db.collection('expenses').onSnapshot(snap=>{
-        expenses={}; snap.forEach(d=>{ expenses[d.id]=d.data(); });
-        $('status').textContent='☁︎ Cloud connected';
-        $('status').className='status';
-        render();
-      }, ()=>{ $('status').textContent='Cloud not connected. Check the Firebase setup.'; $('status').className='status warn'; });
+      return;
     }catch(e){
-      db=null; localLoad(); if(upgradeSettings()) localSave();
+      db=null; document.body.classList.remove('locked'); localLoad(); if(upgradeSettings()) localSave();
       $('status').textContent='Cloud not connected. Saving on this device.'; $('status').className='status warn';
     }
   } else {
-    localLoad(); if(upgradeSettings()) localSave();
+    document.body.classList.remove('locked'); localLoad(); if(upgradeSettings()) localSave();
     $('status').textContent='Saving on this device only (cloud not set up yet)';
     $('status').className='status warn';
   }
@@ -733,6 +824,280 @@ function stopTalk(hide){
 $('talkStop').onclick = ()=>stopTalk(false);
 $('micInSheet').onclick = startTalk;
 $('micBtn').onclick = ()=>{ openExpense(); startTalk(); };
+
+/* ---------- Receipts: drop a screenshot, describe it in the chat ----------
+   The picture is read on this device and is never uploaded or saved. */
+const TESS = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+const RECEIPT_WORDS = {
+  classes:['class','classes','lesson','lessons','co-op','coop','tuition','registration','tutor','tutoring','enrollment','semester','session','outschool','instructor'],
+  materials:['book','books','workbook','textbook','curriculum','supplies','notebook','notebooks','pencil','pencils','crayons','markers','flashcards','paperback','hardcover','glue','teacher','grade','math','phonics','reader','microscope'],
+  trips:['field trip','museum','zoo','aquarium','admission','ticket','tickets','science center','botanical','planetarium','farm','parking','toll','general admission']
+};
+const VENDORS = ['Amazon','Walmart','Target','eBay','Etsy','Barnes & Noble','Rainbow Resource','Christianbook','Michaels','Staples','Costco','Scholastic','Outschool','Liberty Science Center','Teachers Pay Teachers','Thriftbooks','Dollar Tree','Five Below','Best Buy','Hobby Lobby','Lakeshore Learning','Timberdoodle'];
+const RCPT_MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+let ocrWorker=null, reading=false, rcptQueue=[], heldNote='', lastReceiptId=null, waiting=null;
+
+const reEsc = w => w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+const isoDate = (y,m,d) => y+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0');
+const niceDate = d => new Date(d+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+
+/* chat bubbles */
+function say(text, acts, me){
+  const el=document.createElement('div'); el.className='msg'+(me?' me':'');
+  const t=document.createElement('div'); t.textContent=text; el.appendChild(t);
+  setActs(el,acts);
+  $('chatlog').appendChild(el); $('chatlog').scrollTop=$('chatlog').scrollHeight;
+  return el;
+}
+function setActs(el,acts){
+  const old=el.querySelector('.acts'); if(old) old.remove();
+  if(!acts || !acts.length) return;
+  const row=document.createElement('div'); row.className='acts';
+  acts.forEach(a=>{
+    const b=document.createElement('button'); b.type='button';
+    if(a.color){ const i=document.createElement('i'); i.className='dot'; i.style.background=a.color; b.appendChild(i); }
+    b.appendChild(document.createTextNode(a.label)); b.onclick=a.go; row.appendChild(b);
+  });
+  el.appendChild(row);
+}
+function rewrite(el,text,acts){ el.firstChild.textContent=text; setActs(el,acts); $('chatlog').scrollTop=$('chatlog').scrollHeight; }
+
+/* what she typed */
+function parseNote(t){
+  const out={}; let rest=' '+t.replace(/[\u2018\u2019]/g,"'")+' ';
+  const cats=settings.categories.map(c=>{ const n=c.name.toLowerCase(), one=n.replace(/s$/,''); return {id:c.id, re:'(?:'+reEsc(n)+(one.length>2?'|'+reEsc(one):'')+')'}; });
+  // "not materials"
+  cats.forEach(c=>{ rest=rest.replace(new RegExp("\\b(?:not|isn't|instead of)\\s+(?:in\\s+|a\\s+|the\\s+)?"+c.re+'\\b','ig'),' '); });
+  let m=rest.match(/\$\s?(\d[\d,]*(?:\.\d{1,2})?)/) || rest.match(/\b(\d[\d,]*(?:\.\d{1,2})?)\s*(?:dollars?|bucks|usd)\b/i) || rest.match(/\b(\d[\d,]*\.\d{2})\b/);
+  if(m){ out.amount=parseFloat(m[1].replace(/,/g,'')); rest=rest.replace(m[0],' '); }
+  if(/\byesterday\b/i.test(rest)){ const d=new Date(); d.setDate(d.getDate()-1); out.date=isoDate(d.getFullYear(),d.getMonth()+1,d.getDate()); }
+  else if(/\btoday\b/i.test(rest)) out.date=today();
+  else { const f=findDate(rest.replace(/\b(\d{1,2})\/(\d{1,2})\b(?!\/)/g,(m0,a,b,i,str)=>str[i-1]==='/'||a>12||a<1?m0:MONTHS[a-1].slice(0,3)+' '+b),true); if(f){ out.date=f.date; rest=rest.replace(f.raw,' ').replace(/\b\d{1,2}\/\d{1,2}\b/,' '); } }
+  rest=rest.replace(/\b(today|yesterday)\b/ig,' ');
+  // card: full name, or a word only that card has
+  const cards=settings.cards||[];
+  const useCard=(c,w)=>{ if(w.length<3 || !wordRe(w).test(rest)) return false; out.card=c; rest=rest.replace(new RegExp('\\b(?:paid\\s+)?(?:with\\s+|on\\s+|using\\s+)?(?:my\\s+|the\\s+)?'+reEsc(w)+'(?:\\s+card)?\\b','i'),' '); return true; };
+  cards.some(c=>useCard(c,c)) || cards.some(c=>c.split(/\s+/).some(w=>!cards.some(o=>o!==c && wordRe(w).test(o)) && useCard(c,w)));
+  if(out.card) cards.find(c=>c===out.card).split(/\s+/).forEach(w=>{ rest=rest.replace(new RegExp('\\b(?:with|on|using)?\\s*'+reEsc(w)+'\\b','i'),' '); });
+  // kid
+  const all=/\b(?:for\s+)?(?:everyone|all (?:the |my )?kids|all of them)\b/i;
+  if(all.test(rest)){ out.kid='Everyone'; rest=rest.replace(all,' '); }
+  else { const named=settings.kids.filter(k=>wordRe(k).test(rest)); if(named.length===1){ out.kid=named[0]; rest=rest.replace(new RegExp('\\b(?:for\\s+)?'+reEsc(named[0])+"(?:'s)?(?!\\w)",'i'),' '); } }
+  // category: "in Trips" first, then its name, then words about it
+  for(const c of cats){ const r=new RegExp('\\b(?:in|into|to|under|as)\\s+(?:a\\s+|my\\s+|the\\s+)?'+c.re+'\\b','i'); if(r.test(rest)){ out.cat=c.id; rest=rest.replace(r,' '); break; } }
+  if(!out.cat) for(const c of cats){ const r=new RegExp('\\b'+c.re+'\\b','i'); if(r.test(rest)){ out.cat=c.id; if(rest.replace(r,'').replace(/\b(it|is|a|the|this|that|was|no|put|goes)\b|\W/ig,'')==='') rest=' '; break; } }
+  if(!out.cat) for(const [id,words] of Object.entries(KEYWORDS)){ if(settings.categories.some(c=>c.id===id) && words.some(w=>wordRe(w).test(rest))){ out.cat=id; break; } }
+  const v=rest.match(/\b(?:at|from)\s+(?:the\s+)?([a-z0-9'&.\- ]+?)(?=\s+(?:for|with|on|using)\b|[,.;]|\s*$)/i);
+  if(v && v[1].trim()){ out.vendor=v[1].trim().replace(/(^|\s)\w/g,ch=>ch.toUpperCase()); rest=rest.replace(v[0],' '); }
+  const item=rest.replace(/[^\w\s'&-]/g,' ').replace(/\b(this|that|these|those|it|its|it's|is|was|are|be|should|goes|go|put|move|change|changed|make|add|save|file|please|no|not|actually|sorry|wrong|correct|category|receipt|receipts|screenshot|expense|one|amount|total|price|cost|costs|date|vendor|dollars?|bucks|paid|spent|bought|to|in|into|under|as|and|for|with|on|of|the|a|an|i|my|we|yes|ok|okay|thanks|thank|you)\b/ig,' ').replace(/(^|\s)['&-]+(?=\s|$)/g,' ').replace(/\s+/g,' ').trim();
+  if(/[a-z]{2}/i.test(item)) out.item=item.charAt(0).toUpperCase()+item.slice(1);
+  return out;
+}
+
+/* what the receipt says */
+function findDate(text, any){
+  const now=today(), ny=+now.slice(0,4), hits=[];
+  const mon='(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?';
+  const add=(raw,y,m,d,line)=>{
+    m=+m; d=+d; if(y===undefined||y===''){ y=ny; if(isoDate(y,m,d)>now) y--; } y=+y; if(y<100) y+=2000;
+    const t=new Date(y,m-1,d); if(t.getMonth()!==m-1||t.getDate()!==d) return;
+    const iso=isoDate(y,m,d); if(iso>now||y<ny-3) return;
+    let w=0; if(/order(ed)?|placed|purchase|date|paid|transaction/i.test(line)) w+=2; if(/deliver|arriv|return|expire|due|valid|refund|ship/i.test(line)) w-=3;
+    hits.push({raw,date:iso,w});
+  };
+  text.split('\n').forEach(line=>{
+    let m, r;
+    r=/\b(20\d\d)-(\d{1,2})-(\d{1,2})\b/g; while(m=r.exec(line)) add(m[0],m[1],m[2],m[3],line);
+    r=/\b(\d{1,2})[\/\-](\d{1,2})[\/\-](20\d\d|\d\d)\b/g; while(m=r.exec(line)) add(m[0],m[3],m[1],m[2],line);
+    r=new RegExp('\\b'+mon+'\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?:,?\\s*(20\\d\\d))?','ig'); while(m=r.exec(line)) add(m[0],m[3],RCPT_MONTHS.indexOf(m[1].toLowerCase())+1,m[2],line);
+    r=new RegExp('\\b(\\d{1,2})\\s+'+mon+',?\\s+(20\\d\\d)\\b','ig'); while(m=r.exec(line)) add(m[0],m[3],RCPT_MONTHS.indexOf(m[2].toLowerCase())+1,m[1],line);
+  });
+  hits.sort((a,b)=>b.w-a.w);
+  return hits.length && (any||hits[0].w>-1) ? hits[0] : null;
+}
+function moneyIn(line){
+  const out=[], r=/(-\s?)?[$S]?\s?(\d{1,3}(?:,\d{3})+|\d{1,5})[.,]\s?(\d{2})(?![\d%])/g; let m;
+  while(m=r.exec(line)) if(!m[1]) out.push(parseFloat(m[2].replace(/,/g,'')+'.'+m[3]));
+  return out;
+}
+function parseReceipt(text){
+  const out={}, lines=text.split('\n').map(l=>l.trim()).filter(Boolean);
+  // total: the clearest label wins
+  const bad=/sub\s*-?\s*total|before tax|total (?:tax|savings?|saved|items?|discount|qty|points)|refund|you saved|tax total|items? total/i;
+  const labels=[/grand\s*total/i,/order\s*total/i,/(?:total|amount)\s*(?:paid|charged)|(?:you|payment)\s*(?:paid|total)/i,/\btotal\b/i,/\b(?:amount|balance)\b(?!.*\bdue\b.*\b0\.00)/i];
+  for(const lab of labels){
+    for(let i=lines.length-1;i>=0 && out.amount==null;i--){
+      if(!lab.test(lines[i]) || bad.test(lines[i])) continue;
+      let a=moneyIn(lines[i]);
+      if(!a.length && lines[i+1] && !/[a-z]{3}/i.test(lines[i+1])) a=moneyIn(lines[i+1]);
+      if(a.length && a[a.length-1]>0){ out.amount=a[a.length-1]; out.sure=true; }
+    }
+    if(out.amount!=null) break;
+  }
+  const subLine=lines.find(l=>/sub\s*-?\s*total/i.test(l)), sub=subLine && moneyIn(subLine).pop();
+  if(sub && out.amount && out.amount>sub*1.6+15) out.sure=false;           // a "$" can be misread as a digit
+  if(out.amount==null){ const a=lines.filter(l=>!bad.test(l)).flatMap(moneyIn); if(a.length){ out.amount=Math.max(...a); out.sure=false; } }
+  const d=findDate(text); if(d) out.date=d.date;
+  // vendor: ones used before, then common stores, then the first real line
+  const flat=text.toLowerCase().replace(/[^a-z0-9&]+/g,' ');
+  const has=n=>{ const k=n.toLowerCase().replace(/[^a-z0-9&]+/g,' ').trim(); return k.length>2 && (' '+flat+' ').includes(' '+k+' '); };
+  const past=[...new Set(Object.values(expenses).map(x=>(x.vendor||'').trim()).filter(Boolean))].sort((a,b)=>b.length-a.length);
+  out.vendor=past.find(has) || VENDORS.find(has) || (/amazon/i.test(text)?'Amazon':'');
+  if(!out.vendor){
+    const l=lines.slice(0,6).find(l=>(l.match(/[a-z]/ig)||[]).length>=4 && (l.match(/[a-z]/ig)||[]).length>l.length*.6 && !/receipt|invoice|order|thank|welcome|total|date|details|\bback\b/i.test(l));
+    if(l){ const c=l.replace(/[^\w\s&'.-]/g,'').trim().slice(0,40); out.vendor=c===c.toUpperCase()?c.toLowerCase().replace(/(^|\s)\w/g,x=>x.toUpperCase()):c; }
+  }
+  const kids=settings.kids.filter(k=>wordRe(k).test(text)); if(kids.length===1) out.kid=kids[0];
+  out.card=(settings.cards||[]).find(c=>{ const l4=(c.match(/\b\d{4}\b/)||[])[0]; return has(c) || (l4 && new RegExp('(?:ending|\\*|x|\\.)\\D{0,6}'+l4+'\\b','i').test(text)); });
+  // category: words on the receipt plus where this store went before
+  const body=lines.filter(l=>!/ship(ping)? to|address|\b[A-Z]{2}\s+\d{5}\b/i.test(l)).join('\n'), score={};
+  settings.categories.forEach(c=>{
+    score[c.id]=(RECEIPT_WORDS[c.id]||[]).filter(w=>wordRe(w).test(body)).length;
+    if(!RECEIPT_WORDS[c.id] && wordRe(c.name).test(body)) score[c.id]+=2;
+  });
+  const same=Object.values(expenses).filter(x=>out.vendor && (x.vendor||'').toLowerCase()===out.vendor.toLowerCase());
+  same.forEach(x=>{ if(x.cat in score) score[x.cat]+=1.5/same.length; });
+  const rank=Object.entries(score).sort((a,b)=>b[1]-a[1]);
+  if(rank.length && rank[0][1]>0 && (!rank[1] || rank[0][1]>rank[1][1])) out.cat=rank[0][0];
+  // item: the most expensive line on it
+  let best=0;
+  lines.forEach(l=>{
+    if(/total|\btax\b|shipping|handling|visa|mastercard|amex|card|change|cash|balance|discount|coupon|saving|refund|amount|payment/i.test(l)) return;
+    const a=moneyIn(l); if(!a.length) return;
+    const n=l.replace(/[$S]?\s?\d[\d,]*[.,]\s?\d{2}.*$/,'').replace(/[^\w\s&',:-]/g,' ').replace(/^\s*\d+\s*x?\s+/i,'').replace(/\s+/g,' ').trim().slice(0,60);
+    if((n.match(/[a-z]{3,}/ig)||[]).length>=1 && a[a.length-1]>best){ best=a[a.length-1]; out.item=n; }
+  });
+  return out;
+}
+
+/* reading the picture */
+function loadTess(){
+  return window.Tesseract ? Promise.resolve() : new Promise((ok,no)=>{ const s=document.createElement('script'); s.src=TESS; s.onload=ok; s.onerror=()=>{ s.remove(); no(new Error('net')); }; document.head.appendChild(s); });
+}
+async function toCanvas(file){
+  const url=URL.createObjectURL(file);
+  try{
+    const img=await new Promise((ok,no)=>{ const i=new Image(); i.onload=()=>ok(i); i.onerror=()=>no(new Error('image')); i.src=url; });
+    const w=img.naturalWidth, h=img.naturalHeight;
+    const k=Math.min(w<1000?2:(w<1600?1.5:1), Math.sqrt(9e6/(w*h)));
+    const c=document.createElement('canvas'); c.width=Math.round(w*k); c.height=Math.round(h*k);
+    const g=c.getContext('2d',{willReadFrequently:true}); g.fillStyle='#fff'; g.fillRect(0,0,c.width,c.height); g.drawImage(img,0,0,c.width,c.height);
+    const d=g.getImageData(0,0,c.width,c.height), p=d.data; let sum=0;
+    for(let i=0;i<p.length;i+=4){ const v=(p[i]*77+p[i+1]*150+p[i+2]*29)>>8; p[i]=p[i+1]=p[i+2]=v; sum+=v; }
+    if(sum/(p.length/4)<110) for(let i=0;i<p.length;i+=4){ p[i]=p[i+1]=p[i+2]=255-p[i]; }   // dark mode screenshots
+    g.putImageData(d,0,0);
+    return c;
+  } finally { URL.revokeObjectURL(url); }
+}
+async function readReceipt(file){
+  const canvas=await toCanvas(file);
+  await loadTess();
+  if(!ocrWorker) ocrWorker=await Tesseract.createWorker('eng');
+  await ocrWorker.setParameters({tessedit_pageseg_mode:'6'});
+  let r=parseReceipt((await ocrWorker.recognize(canvas)).data.text);
+  if(!r.sure){
+    await ocrWorker.setParameters({tessedit_pageseg_mode:'3'});
+    const again=parseReceipt((await ocrWorker.recognize(canvas)).data.text);
+    if(again.sure || r.amount==null) r={...r,...Object.fromEntries(Object.entries(again).filter(([,v])=>v))};
+  }
+  return r;
+}
+
+/* putting it in the ledger */
+function mergeNote(x,note){ ['cat','item','amount','date','vendor','kid','card'].forEach(k=>{ if(note[k]!=null && note[k]!=='') x[k]=note[k]; }); return x; }
+function describe(x){ return money(x.amount)+(x.vendor?' from '+x.vendor:'')+', '+niceDate(x.date)+(x.kid&&x.kid!=='Everyone'?', for '+x.kid:'')+(x.card?', '+x.card:''); }
+function savedActs(el,id){
+  return [{label:'Edit',go:()=>{ if(expenses[id]) openExpense(id); else toast('That one was deleted'); }},
+          {label:'Undo',go:()=>{ if(expenses[id]) deleteExpense(id); if(lastReceiptId===id) lastReceiptId=null; rewrite(el,'Removed.'); }}];
+}
+function putAway(el,x,dupOk){
+  const wait=(text,acts)=>{ waiting={el,x}; rewrite(el,text,acts); };
+  const drop={label:'Skip it',go:()=>{ if(waiting&&waiting.el===el) waiting=null; rewrite(el,'Skipped.'); }};
+  const form={label:x.sure?'Open the form':'Check the amount',go:()=>{ if(waiting&&waiting.el===el) waiting=null; prefill(x); rewrite(el,'Opened it in the form. Tap Save expense there.'); }};
+  if(!x.sure){ wait(x.amount!=null ? 'I think this is '+describe(x)+", but I'm not sure about the amount." : "I couldn't find the total. Type it here, like $24.99.",
+    x.amount!=null ? [{label:'Yes, '+money(x.amount),go:()=>{ x.sure=true; putAway(el,x,dupOk); }},form,drop] : [{...form,label:'Open the form'},drop]); return; }
+  if(!x.cat || !settings.categories.some(c=>c.id===x.cat)){
+    wait(describe(x)+'. Where does it go?', settings.categories.map(c=>({label:c.name,color:c.color,go:()=>{ x.cat=c.id; putAway(el,x,dupOk); }})).concat(drop)); return; }
+  const dup=!dupOk && Object.values(expenses).find(o=>+o.amount===x.amount && o.date===x.date && (o.vendor||'').toLowerCase()===(x.vendor||'').toLowerCase());
+  if(dup){ wait('You already have '+describe(x)+'. Add it again?',[{label:'Add it again',go:()=>putAway(el,x,true)},drop]); return; }
+  if(waiting && waiting.el===el) waiting=null;
+  const id=uid();
+  year=+x.date.slice(0,4); lastReceiptId=id;
+  saveExpense({id, cat:x.cat, item:x.item||'', amount:Math.round(x.amount*100)/100, date:x.date, vendor:x.vendor||'', kid:x.kid||'Everyone', card:x.card||'', notes:'', created:Date.now()});
+  rewrite(el,'Added to '+catById(x.cat).name+': '+describe(x)+(x.noDate?". I didn't see a date, so I used today.":'.'), savedActs(el,id));
+}
+function prefill(x){
+  openExpense();
+  if(x.cat){ pickedCat=x.cat; renderCatPick(); }
+  if(x.item) $('fItem').value=x.item;
+  if(x.amount!=null) $('fAmount').value=x.amount;
+  if(x.date) $('fDate').value=x.date;
+  if(x.vendor) $('fVendor').value=x.vendor;
+  if(x.kid) $('fKid').value=x.kid;
+  if(x.card) $('fCard').value=x.card;
+}
+function addFiles(files){
+  if(document.body.classList.contains('locked')) return;
+  const pics=[...files].filter(f=>/^image\//.test(f.type) || /\.(png|jpe?g|webp|heic|gif)$/i.test(f.name));
+  if(pics.length<files.length) say('I can only read pictures. For a PDF, take a screenshot of it and add that.');
+  if(!pics.length) return;
+  const typed=$('chatIn').value.trim(); if(typed){ $('chatIn').value=''; say(typed,null,true); }
+  const note=[heldNote,typed].filter(Boolean).join(', '); heldNote='';
+  pics.forEach(f=>{
+    const me=say('',null,true), img=new Image(); img.alt='Receipt'; img.src=URL.createObjectURL(f); img.onload=()=>{ URL.revokeObjectURL(img.src); $('chatlog').scrollTop=$('chatlog').scrollHeight; }; img.onerror=()=>{ img.remove(); me.firstChild.textContent=f.name; }; me.appendChild(img);
+    rcptQueue.push({file:f,note,el:say(ocrWorker?'Reading it…':'Reading it… the first one takes a little longer.')});
+  });
+  runQueue();
+}
+async function runQueue(){
+  if(reading) return; reading=true;
+  while(rcptQueue.length){
+    const job=rcptQueue[0];
+    try{
+      const x=await readReceipt(job.file); if(rcptQueue[0]!==job) continue;
+      const note=job.note?parseNote(job.note):{};
+      mergeNote(x,note); if(note.amount!=null) x.sure=true;
+      if(!x.date){ x.date=today(); x.noDate=true; }
+      putAway(job.el,x);
+    }catch(e){
+      console.error(e);
+      rewrite(job.el, e && e.message==='image' ? "I couldn't open that picture. Try a screenshot (PNG or JPG)." : "I couldn't read it. Check your internet and try again.", [{label:'Type it in',go:()=>prefill(job.note?parseNote(job.note):{})}]);
+    }
+    if(rcptQueue[0]===job) rcptQueue.shift();
+  }
+  reading=false;
+}
+$('chatForm').onsubmit = e=>{
+  e.preventDefault();
+  const t=$('chatIn').value.trim(); if(!t) return;
+  $('chatIn').value=''; say(t,null,true);
+  if(rcptQueue.length){ rcptQueue.forEach(j=>{ j.note=[j.note,t].filter(Boolean).join(', '); }); return; }
+  const n=parseNote(t), known=Object.keys(n).length;
+  if(waiting){
+    const {el,x}=waiting;
+    const bare=!x.sure && n.amount==null && t.match(/^\$?\s*(\d[\d,]*(?:\.\d{1,2})?)$/); if(bare){ n.amount=parseFloat(bare[1].replace(/,/g,'')); }
+    if(!known && !bare){ say("I didn't catch that. Try a category name, like "+(settings.categories[0]||{name:'Trips'}).name+'.'); return; }
+    mergeNote(x,n); if(n.amount!=null) x.sure=true; $('chatlog').appendChild(el); putAway(el,x); return;
+  }
+  const last=lastReceiptId && expenses[lastReceiptId];
+  if(n.amount!=null && (!last || n.item || n.vendor)){ prefill(n); say('I filled in the form. Check it, then tap Save expense.'); return; }
+  if(last){
+    if(!known){ say("I didn't catch that. Try something like: Trips, for Piper."); return; }
+    const x=mergeNote({...last},n); year=+x.date.slice(0,4); saveExpense(x);
+    const el=say('Changed. It\'s in '+catById(x.cat).name+' now: '+(x.item?x.item+', ':'')+describe(x)+'.'); setActs(el,[savedActs(el,x.id)[0],{label:'Undo',go:()=>{ if(expenses[last.id]){ year=+last.date.slice(0,4); saveExpense(last); } rewrite(el,'Changed back to '+catById(last.cat).name+': '+describe(last)+'.'); }}]); $('chatlog').scrollTop=$('chatlog').scrollHeight; return;
+  }
+  heldNote=[heldNote,t].filter(Boolean).join(', '); say('Got it. Now add the receipt.');
+};
+$('dropzone').onclick = ()=>$('rcptFile').click();
+$('rcptFile').onchange = e=>{ const f=[...e.target.files]; e.target.value=''; addFiles(f); };
+if(window.matchMedia && matchMedia('(pointer:coarse)').matches){ $('dropMain').textContent='Add a receipt'; $('dropSub').textContent='Tap to choose a screenshot or take a photo'; }
+let dragDepth=0;
+const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+addEventListener('dragenter',e=>{ if(hasFiles(e)){ dragDepth++; $('drop').classList.add('dragging'); } });
+addEventListener('dragleave',e=>{ if(hasFiles(e) && --dragDepth<=0){ dragDepth=0; $('drop').classList.remove('dragging'); } });
+addEventListener('dragover',e=>{ if(hasFiles(e)) e.preventDefault(); });
+addEventListener('drop',e=>{ if(!hasFiles(e)) return; e.preventDefault(); dragDepth=0; $('drop').classList.remove('dragging'); addFiles(e.dataTransfer.files); });
+addEventListener('paste',e=>{ const f=[...((e.clipboardData||{}).files||[])]; if(f.length){ e.preventDefault(); addFiles(f); } });
 
 start();
 </script>
